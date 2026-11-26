@@ -122,7 +122,7 @@ namespace TsuriIto
                 p.x += f.Dir * f.Speed * dt;
                 p.y = f.BaseY + Mathf.Sin(time * 1.3f + f.Phase) * sp.Wiggle;
                 f.Pos = p;
-                float limit = OceanStage.HalfWidthAt(p.z) + sp.Length * 6f;
+                float limit = OceanStage.HalfWidthAt(p.z) + sp.Length * 1.5f + 2f;
                 if (p.x * f.Dir > limit) State.Fish.RemoveAt(i);
             }
         }

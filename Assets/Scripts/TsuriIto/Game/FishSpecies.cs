@@ -27,19 +27,19 @@ namespace TsuriIto
 
         public static readonly FishSpecies[] All =
         {
-            new FishSpecies { Id = 0, Key = "tai", Name = "マダイ", Hp = 1, Points = 100, Speed = 3.2f, Length = 2.4f, Aspect = 0.55f,
+            new FishSpecies { Id = 0, Key = "tai", Name = "マダイ", Hp = 1, Points = 100, Speed = 3.2f, Length = 3.4f, Aspect = 0.55f,
                 SpawnWeight = 30, DepthRange = new Vector2(-2.5f, 3f), Wiggle = 0.5f, Pattern = FishPattern.Tai,
                 Top = new Color(0.93f, 0.36f, 0.42f), Belly = new Color(1f, 0.82f, 0.80f), Accent = new Color(0.35f, 0.75f, 1f) },
-            new FishSpecies { Id = 1, Key = "shimaaji", Name = "シマアジ", Hp = 1, Points = 150, Speed = 4.4f, Length = 2.2f, Aspect = 0.45f,
+            new FishSpecies { Id = 1, Key = "shimaaji", Name = "シマアジ", Hp = 1, Points = 150, Speed = 4.4f, Length = 3.0f, Aspect = 0.45f,
                 SpawnWeight = 26, DepthRange = new Vector2(-2f, 4f), Wiggle = 0.35f, Pattern = FishPattern.Shimaaji, SchoolSize = 3,
                 Top = new Color(0.45f, 0.62f, 0.62f), Belly = new Color(0.90f, 0.93f, 0.90f), Accent = new Color(1f, 0.85f, 0.25f) },
-            new FishSpecies { Id = 2, Key = "buri", Name = "ブリ・ヒラマサ", Hp = 2, Points = 300, Speed = 5.4f, Length = 3.4f, Aspect = 0.30f,
+            new FishSpecies { Id = 2, Key = "buri", Name = "ブリ・ヒラマサ", Hp = 2, Points = 300, Speed = 5.4f, Length = 4.6f, Aspect = 0.30f,
                 SpawnWeight = 16, DepthRange = new Vector2(-1f, 4.5f), Wiggle = 0.25f, Pattern = FishPattern.Buri,
                 Top = new Color(0.20f, 0.36f, 0.52f), Belly = new Color(0.88f, 0.90f, 0.92f), Accent = new Color(1f, 0.86f, 0.20f) },
-            new FishSpecies { Id = 3, Key = "okoze", Name = "オニオコゼ", Hp = 1, Points = 250, Speed = 1.4f, Length = 1.5f, Aspect = 0.55f,
+            new FishSpecies { Id = 3, Key = "okoze", Name = "オニオコゼ", Hp = 1, Points = 250, Speed = 1.4f, Length = 2.2f, Aspect = 0.55f,
                 SpawnWeight = 14, DepthRange = new Vector2(-4.6f, -3.6f), Wiggle = 0.1f, Pattern = FishPattern.Okoze,
                 Top = new Color(0.55f, 0.30f, 0.22f), Belly = new Color(0.85f, 0.60f, 0.45f), Accent = new Color(0.95f, 0.45f, 0.30f) },
-            new FishSpecies { Id = 4, Key = "maguro", Name = "マグロ", Hp = 3, Points = 1000, Speed = 6.8f, Length = 5.2f, Aspect = 0.32f,
+            new FishSpecies { Id = 4, Key = "maguro", Name = "マグロ", Hp = 3, Points = 1000, Speed = 6.8f, Length = 7.0f, Aspect = 0.32f,
                 SpawnWeight = 5, DepthRange = new Vector2(0f, 4f), Wiggle = 0.3f, Pattern = FishPattern.Maguro,
                 Top = new Color(0.10f, 0.15f, 0.32f), Belly = new Color(0.82f, 0.85f, 0.90f), Accent = new Color(1f, 0.85f, 0.15f) },
         };
@@ -60,8 +60,8 @@ namespace TsuriIto
     public static class Balance
     {
         public const float RoundSeconds = 90f;
-        public const int MaxFish = 11;
-        public const float SpawnInterval = 0.9f;
+        public const int MaxFish = 12;
+        public const float SpawnInterval = 0.7f;
         public const float NetSpeed = 26f;
         public const float NetMaxDistance = 34f;
         public const float NetRadius = 0.9f;          // 網の当たり判定の半径（m）
