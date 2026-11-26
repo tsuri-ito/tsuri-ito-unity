@@ -88,6 +88,53 @@ namespace TsuriIto
             return (best, null);
         }
 
+        /// <summary>
+        /// 画面の的を狙う方式（おすすめ）。中央・上・右の的を狙ったときの 姿勢 と 加速度 から求める。
+        ///   静止時の加速度 = 重力の反対 = 「上」の向き（本体座標）→ 銃の上
+        ///   上の的を狙うと、本体座標で見た「上」が銃口側へ傾く → その傾きの向きが銃口
+        ///   クォータニオンの向きの約束は、加速度を世界座標に回して「上」になるほうを選ぶ
+        ///   右の的で、右がどちら回りか（座標系の右手・左手）を決める
+        /// 小さな角度（上に 15°、右に 20° くらい）でも求まる。
+        /// </summary>
+        public static (GunPoseCalibration calib, string error) SolveFromTargets(
+            Quaternion center, Vector3 accelCenter, Quaternion up, Vector3 accelUp, Quaternion right)
+        {
+            if (accelCenter.magnitude < 1000f || accelUp.magnitude < 1000f)
+                return (null, "加速度が届いていません（銃のファームが加速度を送っているか確認してください）");
+            Vector3 ub = accelCenter.normalized;
+            Vector3 tilt = Vector3.ProjectOnPlane(accelUp.normalized, ub);
+            if (tilt.magnitude < Mathf.Sin(6f * Mathf.Deg2Rad))
+                return (null, "「上の的」で銃口がほとんど上がっていません。もう少し上に向けてください");
+            Vector3 bb = tilt.normalized;
+
+            GunPoseCalibration best = null;
+            float bestScore = float.MinValue;
+            foreach (bool conj in new[] { false, true })
+            {
+                Quaternion qc = conj ? Quaternion.Inverse(center) : center;
+                Quaternion qu = conj ? Quaternion.Inverse(up) : up;
+                Quaternion qr = conj ? Quaternion.Inverse(right) : right;
+                Vector3 U = (qc * ub).normalized;
+                Vector3 F = Vector3.ProjectOnPlane(qc * bb, U);
+                if (F.sqrMagnitude < 1e-4f) continue;
+                F.Normalize();
+                Vector3 dr = Vector3.ProjectOnPlane(qr * bb, U);
+                Vector3 R = Vector3.ProjectOnPlane(dr, F);
+                if (R.magnitude < Mathf.Sin(6f * Mathf.Deg2Rad) || Vector3.Dot(dr.normalized, F) < 0f) continue;   // 右の的で向きが変わっていない
+                float score = Vector3.Dot(qu * accelUp.normalized, U) + Vector3.Dot(qr * ub, U);
+                if (score <= bestScore) continue;
+                bestScore = score;
+                best = new GunPoseCalibration
+                {
+                    BarrelBody = bb, UpBody = ub, Forward = F, Up = U, Conjugate = conj,
+                    Handed = Mathf.Sign(Vector3.Dot(R.normalized, Vector3.Cross(F, U))), Quality = score / 2f,
+                };
+            }
+            if (best == null) return (null, "「右の的」で銃口がほとんど右に向いていません。もう少し右に向けてください");
+            if (best.Quality < 0.85f) return (null, $"記録のあいだに銃が動いたようです（一致度 {best.Quality:0.00}）。止めてからトリガーを引いてください");
+            return (best, null);
+        }
+
         // ---------------------------------------------------------------- 保存
         const string Pref = "gunPose.";
 
