@@ -7,9 +7,9 @@ namespace TsuriIto
     /// <summary>
     /// デベロッパーツール（F1 で開閉）。
     /// 画面の手前に銃のモデルを出し、手元のマグロ銃と同じように動くか（回転の軸が合っているか）を確かめる。
-    /// モデルはゲームと同じ解釈で回す：ToUnity の軸変換 → 正面リセット → 左右・上下の反転。
+    /// モデルはゲームが照準に使っている姿勢（AimInput.GunPose）そのもので回す。
     /// つまり「モデルが手元の銃とまったく同じに動く」＝ 照準も正しく動く。
-    /// 軸の設定はここで変えて「保存」すると PlayerPrefs に残り、ビルドしたアプリでも使われる。
+    /// 合っていなければ「キャリブレーション」（画面の的を 3 つ狙うだけ）で直す。
     /// </summary>
     public class DevTools : MonoBehaviour
     {
@@ -21,40 +21,19 @@ namespace TsuriIto
 
         Transform stage, gunModel;
         Renderer trigger, calib, ledRed, ledGreen;
-        GUIStyle panel, text, head, btn, warn;
+        GUIStyle panel, text, head, big, small, btn, bigBtn, warn;
         Texture2D bg;
         Vector2 scroll;
+        bool showDetail;
+        CalibrationWizard wizard;
 
-        static readonly Vector3 StagePos = new Vector3(0.75f, -0.15f, 2.4f);   // カメラから見た位置（右寄り、手前）
+        // カメラから見たモデルの位置（パネルの右側、手前）
+        static readonly Vector3 StagePos = new Vector3(0.62f, -0.1f, 2.1f);
 
-        public static void Toggle() => IsOpen = !IsOpen;
-
-        // ---- 3 姿勢キャリブレーション
-        static readonly string[] CalStepText =
+        public static void Toggle()
         {
-            "1/3  銃を<b>画面の正面</b>に向けて、水平に構える",
-            "2/3  銃口を<b>真上（天井）</b>に向ける（ひねらずに上へ起こす）",
-            "3/3  正面から<b>右へ 90°</b> 向ける（水平のまま、体ごと回ってもよい）",
-        };
-        int calStep = -1;   // -1 = していない
-        readonly Quaternion[] calSamples = new Quaternion[3];
-        string calMessage;
-        bool subscribed;
-
-        void StartCalibration() { calStep = 0; calMessage = null; }
-
-        void CaptureCalibration()
-        {
-            var aim = Session.Aim;
-            if (calStep < 0 || !aim.UsingGun) return;
-            calSamples[calStep] = aim.Receiver.GetGun(aim.GunId).RawQuat;
-            aim.LedBlink(1);
-            if (++calStep < 3) return;
-            calStep = -1;
-            var (c, err) = GunPoseCalibration.Solve(calSamples[0], calSamples[1], calSamples[2]);
-            if (c == null) { calMessage = "<color=#f97>失敗: " + err + "</color>"; return; }
-            aim.SetPoseCalibration(c);
-            calMessage = $"<color=#7f7>完了（一致度 {c.Quality:0.00}）。保存しました。モデルと手元の銃を見比べてください</color>";
+            IsOpen = !IsOpen;
+            if (!IsOpen && CalibrationWizard.Active) FindAnyObjectByType<CalibrationWizard>()?.Cancel();
         }
 
         void Update()
@@ -62,17 +41,18 @@ namespace TsuriIto
             var kb = Keyboard.current;
             if (kb != null && kb.f1Key.wasPressedThisFrame) Toggle();
             if (stage == null) Build();
-            if (!subscribed) { Session.Aim.TriggerPressed += () => { if (IsOpen) CaptureCalibration(); }; subscribed = true; }
-            if (IsOpen && calStep >= 0 && kb != null && kb.enterKey.wasPressedThisFrame) CaptureCalibration();
+            if (wizard == null) { wizard = gameObject.AddComponent<CalibrationWizard>(); wizard.Session = Session; }
             stage.gameObject.SetActive(IsOpen);
             if (!IsOpen) return;
 
             var cam = Session.Stage.Cam.transform;
-            stage.position = cam.position + cam.rotation * StagePos;
+            // キャリブレーション中は的の邪魔にならないよう、モデルを画面の右下に寄せる
+            var pos = CalibrationWizard.Active ? new Vector3(0.95f, -0.45f, 2.1f) : StagePos;
+            stage.position = cam.position + cam.rotation * pos;
             stage.rotation = cam.rotation * ViewRotation();
 
             var aim = Session.Aim;
-            gunModel.localRotation = DisplayPose(aim) ?? Quaternion.Euler(0, Mathf.Sin(Time.time) * 20f, 0);   // 未接続なら首振りデモ
+            gunModel.localRotation = aim.GunPose ?? Quaternion.Euler(0, Mathf.Sin(Time.time) * 20f, 0);   // 未接続なら首振りデモ
 
             var rx = aim.Receiver;
             bool connected = aim.UsingGun && rx.IsConnected(aim.GunId);
@@ -161,151 +141,149 @@ namespace TsuriIto
 
         static void SetColor(Renderer r, Color c) { if (r != null && r.material.color != c) r.material.color = c; }
 
-        // ---------------------------------------------------------------- パネル
+
+        // ---------------------------------------------------------------- パネル（720 の高さ基準で拡大して描く）
+        const float PanelW = 500f;
+
         void Styles()
         {
             if (panel != null) return;
-            bg = new Texture2D(1, 1); bg.SetPixel(0, 0, new Color(0.08f, 0.1f, 0.14f, 0.88f)); bg.Apply();
-            panel = new GUIStyle { normal = { background = bg }, padding = new RectOffset(12, 12, 10, 10) };
-            text = new GUIStyle { fontSize = 14, normal = { textColor = new Color(0.9f, 0.92f, 0.95f) }, richText = true, wordWrap = true };
-            head = new GUIStyle(text) { fontSize = 17, fontStyle = FontStyle.Bold };
-            warn = new GUIStyle(text) { normal = { textColor = new Color(1f, 0.5f, 0.4f) } };
-            btn = new GUIStyle(GUI.skin.button) { fontSize = 14 };
+            bg = new Texture2D(1, 1); bg.SetPixel(0, 0, new Color(0.08f, 0.1f, 0.14f, 0.9f)); bg.Apply();
+            panel = new GUIStyle { normal = { background = bg }, padding = new RectOffset(16, 16, 12, 12) };
+            text = new GUIStyle { fontSize = 19, normal = { textColor = new Color(0.92f, 0.94f, 0.97f) }, richText = true, wordWrap = true };
+            small = new GUIStyle(text) { fontSize = 16, normal = { textColor = new Color(0.7f, 0.74f, 0.8f) } };
+            head = new GUIStyle(text) { fontSize = 22, fontStyle = FontStyle.Bold };
+            big = new GUIStyle(text) { fontSize = 24, fontStyle = FontStyle.Bold, wordWrap = false };
+            warn = new GUIStyle(text) { normal = { textColor = new Color(1f, 0.55f, 0.45f) } };
+            btn = new GUIStyle(GUI.skin.button) { fontSize = 18, fixedHeight = 40 };
+            bigBtn = new GUIStyle(GUI.skin.button) { fontSize = 22, fontStyle = FontStyle.Bold, fixedHeight = 58 };
         }
 
         void OnGUI()
         {
-            if (!IsOpen) return;
+            if (!IsOpen || CalibrationWizard.Active) return;
             Styles();
             GUI.depth = -10;
+            float s = Screen.height / 720f;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1));
             var aim = Session.Aim;
             var rx = aim.Receiver;
-            const float w = 400;
-            var rect = new Rect(10, 10, w, Screen.height - 20);
-            GUILayout.BeginArea(rect, panel);
+
+            GUILayout.BeginArea(new Rect(10, 10, PanelW, 700), panel);
             scroll = GUILayout.BeginScrollView(scroll);
 
-            GUILayout.Label("デベロッパーツール（F1 で閉じる）", head);
-            GUILayout.Label("右の銃モデルが、手元のマグロ銃と<b>同じ向き・同じ回り方</b>をすれば設定は正しい。", text);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("デベロッパーツール", head);
+            if (GUILayout.Button("閉じる (F1)", btn, GUILayout.Width(130))) Toggle();
+            GUILayout.EndHorizontal();
 
             // ---- 接続
-            GUILayout.Space(6);
-            GUILayout.Label("■ 接続", head);
-            GUILayout.Label(rx.Status, text);
+            bool connected = aim.UsingGun && rx.IsConnected(aim.GunId);
+            GUILayout.BeginHorizontal();
             if (aim.UsingGun)
             {
                 var g = rx.GetGun(aim.GunId);
-                GUILayout.Label($"銃 {aim.GunId}: {g.BoardName}  {(rx.IsConnected(aim.GunId) ? "<color=#7f7>接続中</color>" : "<color=#f77>切断</color>")}  " +
-                                $"IMU {(g.ImuOk ? "<color=#7f7>OK</color>" : "<color=#f77>NG</color>")}", text);
-                GUILayout.Label($"{rx.PacketsPerSecond} パケット/秒   欠落 {rx.LostPackets}   チェックサム誤り {rx.ChecksumErrors}", text);
-                GUILayout.Label($"トリガー {(g.Trigger ? "<color=#ff7>押</color>" : "-")}   キャリブ {(g.Calib ? "<color=#ff7>押</color>" : "-")}   LED {g.LedMode}", text);
-                var q = g.RawQuat;
-                GUILayout.Label($"生のクォータニオン  w {q.w:+0.000;-0.000}  x {q.x:+0.000;-0.000}  y {q.y:+0.000;-0.000}  z {q.z:+0.000;-0.000}", text);
+                GUILayout.Label(connected ? $"<color=#7f7>●</color> {g.BoardName} 接続中  {rx.PacketsPerSecond}/秒  IMU {(g.ImuOk ? "OK" : "<color=#f77>NG</color>")}"
+                                          : "<color=#f77>●</color> 銃からデータが来ていません", text);
             }
-            else GUILayout.Label("<color=#f97>銃が見つかりません（マウス操作中）。モデルはデモで揺れています</color>", text);
-            if (GUILayout.Button("ドングルに再接続", btn)) rx.Reconnect();
-
-            // ---- 角度
-            GUILayout.Space(6);
-            GUILayout.Label("■ 角度（ゲームの解釈）", head);
-            if (DisplayPose(aim) is Quaternion pose)
-            {
-                Vector3 d = pose * Vector3.forward;
-                float pitch = Mathf.Asin(Mathf.Clamp(d.y, -1, 1)) * Mathf.Rad2Deg;
-                float yaw = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
-                Vector3 up = pose * Vector3.up;
-                float roll = Vector3.SignedAngle(Vector3.ProjectOnPlane(Vector3.up, d), Vector3.ProjectOnPlane(up, d), d);
-                GUILayout.Label($"上下 {pitch:+0;-0}°   左右 {yaw:+0;-0}°   ひねり {-roll:+0;-0}°（右ひねり = +）", text);
-            }
-            GUILayout.Label($"照準（感度 ×{aim.sensitivity:0.0} 後）  上下 {aim.AimAngles.x:+0;-0}°  左右 {aim.AimAngles.y:+0;-0}°", text);
-
-            // ---- 自動キャリブレーション
-            GUILayout.Space(6);
-            GUILayout.Label("■ 自動キャリブレーション（おすすめ）", head);
-            GUILayout.Label("3 つの向きを記録するだけで、軸・反転を計算で決めます。", text);
-            if (calStep >= 0)
-            {
-                GUILayout.Label("<size=16>" + CalStepText[calStep] + "</size>", text);
-                GUILayout.Label("構えたら <b>トリガー</b>（または Enter）で記録", text);
-                GUILayout.BeginHorizontal();
-                if (GUILayout.Button("記録", btn)) CaptureCalibration();
-                if (GUILayout.Button("やめる", btn)) calStep = -1;
-                GUILayout.EndHorizontal();
-            }
-            else
-            {
-                if (GUILayout.Button(aim.UsingGun ? "キャリブレーション開始" : "キャリブレーション開始（銃が必要）", btn) && aim.UsingGun) StartCalibration();
-                if (aim.PoseCalib != null)
-                {
-                    GUILayout.Label($"<color=#7f7>使用中（一致度 {aim.PoseCalib.Quality:0.00}）</color>  下の手動の軸設定は使われません", text);
-                    if (GUILayout.Button("自動キャリブレーションを消す（手動設定に戻す）", btn)) aim.SetPoseCalibration(null);
-                }
-            }
-            if (calMessage != null) GUILayout.Label(calMessage, text);
-
-            // ---- 確認手順
-            GUILayout.Space(6);
-            GUILayout.Label("■ 確認のしかた", head);
-            GUILayout.Label("1. 銃を画面の正面に向けて「正面リセット」\n" +
-                            "2. 銃口を<b>上</b>に向ける → モデルの銃口（青）も上へ\n" +
-                            "3. 銃口を<b>右</b>に向ける → モデルも右へ\n" +
-                            "4. 銃を<b>右にひねる</b> → モデルも右にひねる（緑が右へ倒れる）\n" +
-                            "5. 「横から」「上から」でも見比べる", text);
-            GUILayout.Label("<color=#aaa>上下だけ逆 → 上下反転 / 左右だけ逆 → 左右反転 / ひねると上下に動く・軸が混ざる → Unity X/Y/Z の割り当てを変える / モデルの向きが 90° ずれている → 銃口の軸</color>", text);
-
-            // ---- 軸の設定
-            GUILayout.Space(6);
-            GUILayout.Label(aim.PoseCalib != null ? "■ 手動の軸設定（自動キャリブレーション中は無効）" : "■ 手動の軸設定（センサー → Unity）", head);
-            AxisRow("Unity X（上下に向ける）", ref rx.unityX);
-            AxisRow("Unity Y（左右に向ける）", ref rx.unityY);
-            AxisRow("Unity Z（ひねる）", ref rx.unityZ);
-            if (!AxesValid(rx)) GUILayout.Label("同じセンサー軸が 2 回使われています。3 つとも別の軸にしてください", warn);
-            GUILayout.BeginHorizontal();
-            GUILayout.Label($"銃口の軸  {AxisName(aim.barrelAxis)}", text, GUILayout.Width(200));
-            if (GUILayout.Button("切り替え", btn)) aim.barrelAxis = NextBarrel(aim.barrelAxis);
-            GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
-            aim.invertYaw = GUILayout.Toggle(aim.invertYaw, " 左右反転", GUILayout.Width(120));
-            aim.invertPitch = GUILayout.Toggle(aim.invertPitch, " 上下反転");
-            GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
-            GUILayout.Label($"感度 ×{aim.sensitivity:0.0}", text, GUILayout.Width(90));
-            aim.sensitivity = Mathf.Round(GUILayout.HorizontalSlider(aim.sensitivity, 0.5f, 3f) * 10f) / 10f;
+            else GUILayout.Label("<color=#f97>●</color> ドングルなし（マウス操作）", text);
+            if (GUILayout.Button("再接続", btn, GUILayout.Width(100))) rx.Reconnect();
             GUILayout.EndHorizontal();
 
-            GUILayout.Space(4);
+            // ---- キャリブレーション
+            GUILayout.Space(10);
+            GUILayout.Label("右のモデルが、手元の銃と<b>同じ向き・同じ回り方</b>をすれば OK。ずれていたら↓", text);
+            GUI.enabled = connected;
+            if (GUILayout.Button("キャリブレーション（的を 3 つ狙うだけ）", bigBtn)) wizard.Begin();
+            GUI.enabled = true;
+            if (wizard.ResultMessage != null) GUILayout.Label(wizard.ResultMessage, text);
+            else if (aim.PoseCalib != null) GUILayout.Label($"<color=#7f7>キャリブレーション済み</color>（一致度 {aim.PoseCalib.Quality:0.00}）", text);
+            else GUILayout.Label("まだキャリブレーションしていません（従来の軸設定を使用中）", small);
+
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("正面リセット (R)", btn)) aim.Recenter();
             if (GUILayout.Button("LED を光らせる", btn)) aim.LedBlink(2);
             GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("保存", btn)) { aim.SaveCalibration(); Session.Hud.Toast("軸の設定を保存しました"); }
-            if (GUILayout.Button("確定値に戻す", btn)) { aim.ResetCalibration(); aim.Recenter(); Session.Hud.Toast("確定値（-Y, -X, -Z / 左右反転）に戻しました"); }
-            GUILayout.EndHorizontal();
-            GUILayout.Label($"<color=#aaa>コードに書く値: unityX = {rx.unityX}, unityY = {rx.unityY}, unityZ = {rx.unityZ}, barrelAxis = {AxisName(aim.barrelAxis)}, invertYaw = {aim.invertYaw}, invertPitch = {aim.invertPitch}</color>", text);
 
-            // ---- 見る向き
-            GUILayout.Space(6);
-            GUILayout.Label("■ モデルの見え方", head);
+            // ---- 角度
+            GUILayout.Space(10);
+            if (aim.GunPose is Quaternion pose)
+            {
+                Vector3 d = pose * Vector3.forward;
+                float pitch = Mathf.Asin(Mathf.Clamp(d.y, -1, 1)) * Mathf.Rad2Deg;
+                float yaw = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
+                float roll = -Vector3.SignedAngle(Vector3.ProjectOnPlane(Vector3.up, d), Vector3.ProjectOnPlane(pose * Vector3.up, d), d);
+                GUILayout.Label($"上下 {pitch:+0;-0}°  左右 {yaw:+0;-0}°  ひねり {roll:+0;-0}°", big);
+                GUILayout.Label("上に向けると上下が＋、右に向けると左右が＋、右にひねるとひねりが＋になれば正しい", small);
+            }
+
+            // ---- 見え方・感度
+            GUILayout.Space(10);
             GUILayout.BeginHorizontal();
+            GUILayout.Label("モデル", text, GUILayout.Width(70));
             if (GUILayout.Toggle(view == View.Behind, "後ろから", btn)) view = View.Behind;
             if (GUILayout.Toggle(view == View.Side, "右横から", btn)) view = View.Side;
             if (GUILayout.Toggle(view == View.Top, "上から", btn)) view = View.Top;
             GUILayout.EndHorizontal();
-            GUILayout.Label("<color=#aaa>細い軸 = 世界（赤 右 / 緑 上 / 青 奥）、太い軸 = 銃（青 銃口 / 緑 上 / 赤 右）。白い目は銃の右側</color>", text);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"感度 ×{aim.sensitivity:0.0}", text, GUILayout.Width(110));
+            float sens = Mathf.Round(GUILayout.HorizontalSlider(aim.sensitivity, 0.5f, 3f, GUILayout.Height(30)) * 10f) / 10f;
+            if (!Mathf.Approximately(sens, aim.sensitivity)) { aim.sensitivity = sens; aim.SaveCalibration(); }
+            GUILayout.EndHorizontal();
+            GUILayout.Label("太い軸 = 銃（青 銃口 / 緑 上 / 赤 右）、白い目は銃の右側", small);
+
+            // ---- 詳細
+            GUILayout.Space(10);
+            showDetail = GUILayout.Toggle(showDetail, showDetail ? "▼ 詳細を閉じる" : "▶ 詳細（生データ・手動の軸設定）", btn);
+            if (showDetail) DrawDetail(aim, rx);
 
             GUILayout.EndScrollView();
             GUILayout.EndArea();
         }
 
+        void DrawDetail(AimInput aim, GunReceiver rx)
+        {
+            GUILayout.Label(rx.Status, small);
+            if (aim.UsingGun)
+            {
+                var g = rx.GetGun(aim.GunId);
+                var q = g.RawQuat;
+                GUILayout.Label($"欠落 {rx.LostPackets}  チェックサム誤り {rx.ChecksumErrors}  トリガー {(g.Trigger ? "押" : "-")}  キャリブ {(g.Calib ? "押" : "-")}  LED {g.LedMode}", small);
+                GUILayout.Label($"クォータニオン w {q.w:+0.00;-0.00} x {q.x:+0.00;-0.00} y {q.y:+0.00;-0.00} z {q.z:+0.00;-0.00}", small);
+                GUILayout.Label($"加速度 {g.RawAccel}", small);
+            }
+            if (aim.PoseCalib != null)
+            {
+                GUILayout.Label("キャリブレーション中は、下の手動の軸設定は使われません", warn);
+                if (GUILayout.Button("キャリブレーションを消す（手動設定に戻す）", btn)) aim.SetPoseCalibration(null);
+            }
+            GUILayout.Label("手動の軸設定（センサー → Unity）", text);
+            AxisRow("X（上下）", ref rx.unityX);
+            AxisRow("Y（左右）", ref rx.unityY);
+            AxisRow("Z（ひねり）", ref rx.unityZ);
+            if (!AxesValid(rx)) GUILayout.Label("同じセンサー軸が 2 回使われています", warn);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"銃口の軸 {AxisName(aim.barrelAxis)}", text, GUILayout.Width(200));
+            if (GUILayout.Button("切り替え", btn)) aim.barrelAxis = NextBarrel(aim.barrelAxis);
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            aim.invertYaw = GUILayout.Toggle(aim.invertYaw, " 左右反転", GUILayout.Width(140));
+            aim.invertPitch = GUILayout.Toggle(aim.invertPitch, " 上下反転");
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("手動設定を保存", btn)) { aim.SaveCalibration(); Session.Hud.Toast("軸の設定を保存しました"); }
+            if (GUILayout.Button("確定値に戻す", btn)) { aim.ResetCalibration(); aim.Recenter(); }
+            GUILayout.EndHorizontal();
+        }
+
         void AxisRow(string label, ref SensorAxis axis)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label(label, text, GUILayout.Width(170));
-            if (GUILayout.Button("◀", btn, GUILayout.Width(30))) axis = (SensorAxis)(((int)axis + 5) % 6);
+            GUILayout.Label(label, text, GUILayout.Width(130));
+            if (GUILayout.Button("◀", btn, GUILayout.Width(44))) axis = (SensorAxis)(((int)axis + 5) % 6);
             GUILayout.Label($"<b>{AxisLabel(axis)}</b>", text, GUILayout.Width(70));
-            if (GUILayout.Button("▶", btn, GUILayout.Width(30))) axis = (SensorAxis)(((int)axis + 1) % 6);
-            if (GUILayout.Button("符号", btn, GUILayout.Width(50))) axis = (SensorAxis)((int)axis ^ 1);
+            if (GUILayout.Button("▶", btn, GUILayout.Width(44))) axis = (SensorAxis)(((int)axis + 1) % 6);
+            if (GUILayout.Button("符号", btn, GUILayout.Width(70))) axis = (SensorAxis)((int)axis ^ 1);
             GUILayout.EndHorizontal();
         }
 

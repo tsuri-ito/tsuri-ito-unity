@@ -70,7 +70,7 @@ namespace TsuriIto
                 var guiPos = new Vector2(mp.x, Screen.height - mp.y) / Scale;
                 MenuOpen = Session.Mode == SessionMode.Title || panels.Any(r => r.Contains(guiPos));
             }
-            if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame && Session.Mode != SessionMode.Title) Session.BackToTitle();
+            if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame && Session.Mode != SessionMode.Title && !DevTools.IsOpen) Session.BackToTitle();
         }
 
         // ---------------------------------------------------------------- 描画
