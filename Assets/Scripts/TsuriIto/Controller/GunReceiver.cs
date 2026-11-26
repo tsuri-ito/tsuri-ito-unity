@@ -192,6 +192,13 @@ namespace GunController
         /// </summary>
         public void Connect()
         {
+            if (Volatile.Read(ref closingCount) > 0)
+            {
+                connectPending = true;
+                Status = "Closing the previous port... (will reconnect automatically)";
+                return;
+            }
+            connectPending = false;
             if (running || IsFake) return;
             if (useFakeData) { StartFake("Fake data (useFakeData = ON)"); return; }
 
@@ -228,10 +235,9 @@ namespace GunController
         /// <summary>ポートを閉じる。仮データのときは仮データをやめる</summary>
         public void Disconnect()
         {
-            running = false;
-            CloseStreams();
-            try { thread?.Join(1000); } catch { }
+            StopThreadAndClose();
             thread = null;
+            connectPending = false;
             IsFake = false;
             OpenPortName = null;
             Interlocked.Exchange(ref rxBytes, 0);
@@ -243,6 +249,41 @@ namespace GunController
             }
             for (int i = 0; i < MaxGuns; i++) { hasGun[i] = false; connected[i] = false; }
             Status = "Disconnected";
+        }
+
+        /// <summary>
+        /// 受信スレッドを止めてからポートを閉じる。
+        /// macOS では read() 中のポートを別スレッドで close() すると、close() が read() の終わりを待ち、
+        /// read() は閉じかけのポートからデータが来ないので終わらない（エディタごと固まる）。
+        /// stty の "min 0 time 1" で read() は 0.1 秒ごとに戻るので、running を下げればスレッドはすぐ抜ける。
+        /// </summary>
+        /// <summary>裏で閉じている途中のポートの数。0 になるまで開き直さない（閉じかけのポートを開くと open() も止まる）</summary>
+        static int closingCount;
+        int generation;
+        bool connectPending;
+
+        void StopThreadAndClose()
+        {
+            running = false;
+            Interlocked.Increment(ref generation);   // 止まりきらなかった古いスレッドが、次に開いたポートを読まないように
+            bool stopped = true;
+            try { if (thread != null) stopped = thread.Join(2000); } catch { }
+            if (stopped) CloseStreams();
+            else
+            {
+                // それでもスレッドが抜けない（古いファームなど）ときは、メインスレッドを止めないよう別スレッドで閉じる
+                Debug.LogWarning("GunReceiver: read thread did not stop; closing the port in the background");
+                var ms = macStream; var mw = macWriteStream; var sp = port;
+                macStream = null; macWriteStream = null; port = null;
+                Interlocked.Increment(ref closingCount);
+                new Thread(() =>
+                {
+                    try { mw?.Dispose(); } catch { }
+                    try { ms?.Dispose(); } catch { }
+                    try { sp?.Close(); } catch { }
+                    Interlocked.Decrement(ref closingCount);
+                }) { IsBackground = true }.Start();
+            }
         }
 
         void CloseStreams()
@@ -273,7 +314,7 @@ namespace GunController
         {
             var fs = new FileStream(name, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1);
             var psi = new System.Diagnostics.ProcessStartInfo("/bin/stty",
-                $"-f {name} raw -echo -ixon -ixoff -icrnl clocal")
+                $"-f {name} raw -echo -ixon -ixoff -icrnl clocal min 0 time 1")   // min 0 time 1: データが無くても 0.1 秒で read() が戻る
             { UseShellExecute = false, CreateNoWindow = true };
             using (var p = System.Diagnostics.Process.Start(psi)) p.WaitForExit(2000);
             return fs;
@@ -299,7 +340,8 @@ namespace GunController
                     }
                     return false;
                 });
-                return task.Wait(900) && task.Result;
+                // 読み込みが終わる前に閉じると固まる（StopThreadAndClose の説明）ので、終わるまで待つ
+                return task.Wait(1500) && task.Result;
             }
             catch { return false; }
             finally { try { fs?.Dispose(); } catch { } }
@@ -399,10 +441,13 @@ namespace GunController
             var lastSeq = new int[MaxGuns];
             for (int i = 0; i < MaxGuns; i++) lastSeq[i] = -1;
 
-            while (running)
+            // このスレッドが読むポートを最初に固定する（再接続で入れ替わったポートは読まない）
+            var ms = macStream; var sp = port;
+            int myGeneration = Volatile.Read(ref generation);
+            while (running && myGeneration == Volatile.Read(ref generation))
             {
                 int n;
-                try { n = macStream != null ? macStream.Read(buf, 0, buf.Length) : port.Read(buf, 0, buf.Length); }
+                try { n = ms != null ? ms.Read(buf, 0, buf.Length) : sp.Read(buf, 0, buf.Length); }
                 catch (TimeoutException) { continue; }
                 catch (Exception) { if (!running) break; Thread.Sleep(100); continue; }
                 if (n > 0) Interlocked.Add(ref rxBytes, n);
@@ -478,6 +523,7 @@ namespace GunController
         // ================= メインスレッド =================
         void Update()
         {
+            if (connectPending && Volatile.Read(ref closingCount) == 0) Connect();
             if (IsFake) MakeFakePacket();
 
             lock (lockObj)
@@ -572,9 +618,7 @@ namespace GunController
 
         void OnDestroy()
         {
-            running = false;
-            CloseStreams();
-            try { thread?.Join(1000); } catch { }
+            StopThreadAndClose();
         }
     }
 }
