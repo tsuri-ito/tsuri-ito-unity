@@ -47,7 +47,7 @@ Shader "TsuriIto/CardboardUnlit"
                 clip(c.a - _Cutoff);
                 c.rgb *= _Color.rgb;
                 c.rgb = lerp(c.rgb, fixed3(0.16, 0.38, 0.58), i.fog * 0.55);
-                c.a = _Color.a;
+                c.a *= _Color.a;   // テクスチャのアルファ（光の筋・泡のうすい部分）× フェード
                 return c;
             }
             ENDCG
