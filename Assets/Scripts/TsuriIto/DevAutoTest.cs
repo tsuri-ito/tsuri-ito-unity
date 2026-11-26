@@ -10,6 +10,7 @@ namespace TsuriIto
     ///   -autohost / -autojoin : 通信のテスト（ホストを作る / 見つけたルームに入る）。-autotest と組み合わせる
     ///   -devtools             : 起動時にデベロッパーツールを開く
     ///   -autoreconnect        : 数秒ごとにドングルへ再接続する（固まらないかの確認）
+    ///   -wizard               : 9 秒後にキャリブレーション画面を開く（画面の確認用）
     /// </summary>
     public class DevAutoTest : MonoBehaviour
     {
@@ -17,7 +18,7 @@ namespace TsuriIto
         string dir;
         float t;
         int shot;
-        bool host, join, reconnect;
+        bool host, join, reconnect, wizard;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
@@ -31,6 +32,7 @@ namespace TsuriIto
             d.host = args.Contains("-autohost");
             d.join = args.Contains("-autojoin");
             d.reconnect = args.Contains("-autoreconnect");
+            d.wizard = args.Contains("-wizard");
             if (args.Contains("-devtools")) DevTools.Toggle();
         }
 
@@ -42,6 +44,7 @@ namespace TsuriIto
             bool At(float s) => prev < s && t >= s;
 
             if (At(2f)) Capture("title");
+            if (wizard && At(9f)) FindAnyObjectByType<CalibrationWizard>()?.Begin();
             if (reconnect && (At(5f) || At(8f) || At(11f) || At(14f)))
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
