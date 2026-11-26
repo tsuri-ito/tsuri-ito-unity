@@ -1,0 +1,281 @@
+using System.Collections.Generic;
+using System.Linq;
+using TsuriIto.Net;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace TsuriIto
+{
+    /// <summary>画面の文字・ボタン（IMGUI）。段ボールに手書きしたような色づかい</summary>
+    public class GameHud : MonoBehaviour
+    {
+        public GameSession Session;
+
+        /// <summary>マウスがメニューの上にある（クリックで網を撃たない）</summary>
+        public bool MenuOpen { get; private set; }
+
+        class Popup { public Vector3 world; public string text; public Color color; public float t; public float size; }
+        readonly List<Popup> popups = new List<Popup>();
+        readonly List<Rect> panels = new List<Rect>();
+        string banner; float bannerTimer; Color bannerColor;
+        string toast; float toastTimer;
+        float recenterFlash;
+
+        Font font;
+        GUIStyle box, label, big, button, field, small;
+        Texture2D boardTex, boardDarkTex, white;
+        static readonly Color Ink = new Color(0.22f, 0.14f, 0.08f);
+
+        void Start() => Session.Aim.Recentered += () => recenterFlash = 1.2f;
+
+        public void Toast(string msg) { toast = msg; toastTimer = 3f; }
+
+        public void OnGameEvent(GameEvent e)
+        {
+            var sp = FishSpecies.Get(e.Species);
+            var color = GameView.PlayerColors[Mathf.Clamp(e.Player, 0, 3)];
+            switch (e.Type)
+            {
+                case GameEventType.Catch:
+                    popups.Add(new Popup { world = e.Pos, text = e.Points > 0 ? $"{sp.Name} +{e.Points}" : sp.Name + " ゲット!", color = color, size = e.Points >= 1000 ? 1.6f : 1f });
+                    if (sp.Pattern == FishPattern.Maguro) ShowBanner($"{PlayerName(e.Player)} がマグロを釣り上げた!!", color);
+                    break;
+                case GameEventType.Hit:
+                    popups.Add(new Popup { world = e.Pos, text = $"HIT! あと{HpLeftText(e)}", color = color, size = 0.8f });
+                    break;
+                case GameEventType.MaguroAppear: ShowBanner("マグロ出現! 3発当てろ!", new Color(1f, 0.85f, 0.2f)); break;
+                case GameEventType.RoundStart: ShowBanner("スタート!", Color.white); break;
+                case GameEventType.RoundEnd: ShowBanner("しゅうりょう!", Color.white); break;
+            }
+        }
+
+        string HpLeftText(GameEvent e)
+        {
+            var f = Session.State?.Fish.FirstOrDefault(x => x.Id == e.FishId);
+            return f != null ? $"{f.Hp}発" : "少し";
+        }
+
+        string PlayerName(int id) => Session.State?.GetPlayer(id)?.Name ?? $"P{id + 1}";
+        void ShowBanner(string s, Color c) { banner = s; bannerTimer = 2.2f; bannerColor = c; }
+
+        void Update()
+        {
+            foreach (var p in popups) { p.t += Time.deltaTime; p.world += Vector3.up * Time.deltaTime * 1.2f; }
+            popups.RemoveAll(p => p.t > 1.4f);
+            bannerTimer -= Time.deltaTime; toastTimer -= Time.deltaTime; recenterFlash -= Time.deltaTime;
+
+            var mouse = Mouse.current;
+            if (mouse != null)
+            {
+                var mp = mouse.position.ReadValue();
+                var guiPos = new Vector2(mp.x, Screen.height - mp.y) / Scale;
+                MenuOpen = Session.Mode == SessionMode.Title || panels.Any(r => r.Contains(guiPos));
+            }
+            if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame && Session.Mode != SessionMode.Title) Session.BackToTitle();
+        }
+
+        // ---------------------------------------------------------------- 描画
+        float Scale => Screen.height / 720f;
+        float W => Screen.width / Scale;
+        const float H = 720f;
+
+        void Styles()
+        {
+            if (box != null) return;
+            font = Font.CreateDynamicFontFromOSFont(new[] { "Hiragino Maru Gothic ProN", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Arial Unicode MS", "Arial" }, 24);
+            white = Tex(Color.white);
+            boardTex = Tex(new Color(0.80f, 0.63f, 0.42f, 0.95f));
+            boardDarkTex = Tex(new Color(0.55f, 0.40f, 0.25f, 0.95f));
+            box = new GUIStyle { normal = { background = boardTex }, border = new RectOffset(2, 2, 2, 2), padding = new RectOffset(16, 16, 12, 12) };
+            label = new GUIStyle { font = font, fontSize = 22, normal = { textColor = Ink }, wordWrap = true, richText = true };
+            small = new GUIStyle(label) { fontSize = 16 };
+            big = new GUIStyle(label) { fontSize = 64, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
+            button = new GUIStyle { font = font, fontSize = 24, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(10, 10, 8, 8),
+                normal = { background = boardDarkTex, textColor = Color.white }, hover = { background = Tex(new Color(0.85f, 0.45f, 0.2f)), textColor = Color.white },
+                active = { background = Tex(new Color(0.65f, 0.30f, 0.1f)), textColor = Color.white } };
+            field = new GUIStyle(GUI.skin.textField) { font = font, fontSize = 22, padding = new RectOffset(8, 8, 6, 6) };
+        }
+
+        static Texture2D Tex(Color c) { var t = new Texture2D(1, 1); t.SetPixel(0, 0, c); t.Apply(); return t; }
+
+        void OnGUI()
+        {
+            Styles();
+            panels.Clear();
+            GUI.matrix = Matrix4x4.Scale(new Vector3(Scale, Scale, 1));
+
+            var s = Session.State;
+            switch (Session.Mode)
+            {
+                case SessionMode.Title: DrawTitle(); break;
+                case SessionMode.Client when Session.Client.PlayerId < 0: DrawRoomList(); break;
+                default:
+                    if (s != null) DrawGame(s);
+                    break;
+            }
+
+            // ポップアップ（ワールド → 画面）
+            foreach (var p in popups)
+            {
+                var sp = Session.Stage.Cam.WorldToScreenPoint(p.world);
+                if (sp.z < 0) continue;
+                var pos = new Vector2(sp.x, Screen.height - sp.y) / Scale;
+                float a = Mathf.Clamp01(1.4f - p.t) * 1.5f;
+                Outlined(new Rect(pos.x - 200, pos.y - 30, 400, 60), p.text, Mathf.RoundToInt(30 * p.size), new Color(p.color.r, p.color.g, p.color.b, a));
+            }
+            if (bannerTimer > 0) Outlined(new Rect(0, 150, W, 100), banner, 56, bannerColor);
+            if (toastTimer > 0) Outlined(new Rect(0, H - 110, W, 40), toast, 24, Color.white);
+            if (recenterFlash > 0) Outlined(new Rect(0, H * 0.5f + 40, W, 40), "正面リセット!", 28, Color.white);
+            DrawControllerStatus();
+        }
+
+        void Outlined(Rect r, string text, int size, Color color)
+        {
+            var st = new GUIStyle(big) { fontSize = size };
+            st.normal.textColor = new Color(Ink.r, Ink.g, Ink.b, color.a);
+            for (int dx = -2; dx <= 2; dx += 2)
+                for (int dy = -2; dy <= 2; dy += 2)
+                    if (dx != 0 || dy != 0) GUI.Label(new Rect(r.x + dx, r.y + dy, r.width, r.height), text, st);
+            st.normal.textColor = color;
+            GUI.Label(r, text, st);
+        }
+
+        Rect Panel(Rect r)
+        {
+            panels.Add(r);
+            GUI.Box(r, GUIContent.none, box);
+            // 段ボールの波目
+            var c = GUI.color; GUI.color = new Color(0, 0, 0, 0.05f);
+            for (float x = r.x + 6; x < r.xMax; x += 12) GUI.DrawTexture(new Rect(x, r.y, 3, r.height), white);
+            GUI.color = c;
+            return new Rect(r.x + 20, r.y + 16, r.width - 40, r.height - 32);
+        }
+
+        void DrawTitle()
+        {
+            Outlined(new Rect(0, 60, W, 110), "マグロ銃 つりいと", 80, new Color(1f, 0.9f, 0.6f));
+            Outlined(new Rect(0, 150, W, 40), "段ボールの海で、網を撃って魚をつかまえろ!", 26, Color.white);
+
+            var inner = Panel(new Rect(W * 0.5f - 230, 230, 460, 400));
+            GUILayout.BeginArea(inner);
+            GUILayout.Label("なまえ", label);
+            Session.PlayerName = GUILayout.TextField(Session.PlayerName ?? "", 12, field);
+            GUILayout.Space(14);
+            if (GUILayout.Button("ひとりで遊ぶ", button, GUILayout.Height(54))) Session.StartSolo();
+            GUILayout.Space(8);
+            if (GUILayout.Button("ルームを作る（ホスト）", button, GUILayout.Height(54))) Session.CreateRoom();
+            GUILayout.Space(8);
+            if (GUILayout.Button("ルームをさがして入る", button, GUILayout.Height(54))) Session.SearchRooms();
+            GUILayout.Space(12);
+            GUILayout.Label("銃を正面に向けて キャリブボタン / トリガー長押し / R で正面リセット", small);
+            GUILayout.EndArea();
+        }
+
+        void DrawRoomList()
+        {
+            var c = Session.Client;
+            var inner = Panel(new Rect(W * 0.5f - 280, 120, 560, 480));
+            GUILayout.BeginArea(inner);
+            GUILayout.Label("<b>近くのルーム</b>（同じ Wi-Fi のホストを探しています…）", label);
+            GUILayout.Space(8);
+            if (c.Joined != null) GUILayout.Label($"「{c.Joined.Name}」に参加中…", label);
+            else if (c.Rooms.Count == 0) GUILayout.Label("まだ見つかりません", small);
+            foreach (var room in c.Rooms)
+            {
+                string phase = room.Phase == GamePhase.Lobby ? "待機中" : room.Phase == GamePhase.Result ? "結果発表中" : "ゲーム中";
+                if (GUILayout.Button($"{room.Name}   コード {room.Code}   {room.Players}人  {phase}", button, GUILayout.Height(50)))
+                    Session.JoinRoom(room, room.Code);
+                GUILayout.Space(6);
+            }
+            if (!string.IsNullOrEmpty(c.Error)) GUILayout.Label("<color=#a00000>" + c.Error + "</color>", label);
+            GUILayout.FlexibleSpace();
+            GUILayout.Label("見つからないとき: 同じ Wi-Fi か、macOS のファイアウォールで受信を許可したかを確認", small);
+            if (GUILayout.Button("もどる", button, GUILayout.Height(44))) Session.BackToTitle();
+            GUILayout.EndArea();
+        }
+
+        void DrawGame(WorldState s)
+        {
+            int me = Session.LocalPlayerId;
+            bool isHost = Session.Mode != SessionMode.Client;
+
+            // ---- 上：時間とスコア
+            var top = Panel(new Rect(16, 12, W - 32, 64));
+            string time = s.Phase == GamePhase.Playing || s.Phase == GamePhase.Countdown ? $"のこり {Mathf.CeilToInt(s.TimeLeft)} 秒" : (s.Phase == GamePhase.Lobby ? "れんしゅう中" : "おわり");
+            GUI.Label(new Rect(top.x, top.y - 2, 220, 40), $"<b>{time}</b>", new GUIStyle(label) { fontSize = 26 });
+            float x = top.x + 240;
+            foreach (var p in s.Players.OrderBy(p => p.Id))
+            {
+                var col = GameView.PlayerColors[Mathf.Clamp(p.Id, 0, 3)];
+                GUI.color = col; GUI.DrawTexture(new Rect(x, top.y + 4, 18, 18), white); GUI.color = Color.white;
+                string combo = p.Combo > 0 ? $" <color=#b03000>x{Balance.ComboMultiplier[p.Combo]:0.0}</color>" : "";
+                string mine = p.Id == me ? "(じぶん) " : "";
+                GUI.Label(new Rect(x + 24, top.y - 2, 260, 40), $"{mine}{p.Name}  <b>{p.Score}</b>点{combo}", label);
+                x += 290;
+            }
+
+            // ---- 中央：カウントダウン
+            if (s.Phase == GamePhase.Countdown) Outlined(new Rect(0, 250, W, 200), Mathf.CeilToInt(s.Countdown).ToString(), 160, Color.white);
+
+            // ---- ロビー
+            if (s.Phase == GamePhase.Lobby)
+            {
+                var inner = Panel(new Rect(W - 400, 96, 384, 330));
+                GUILayout.BeginArea(inner);
+                if (Session.Mode == SessionMode.Solo) GUILayout.Label("ひとりで遊ぶ", label);
+                else
+                {
+                    GUILayout.Label($"<b>{s.RoomName}</b>", label);
+                    if (isHost && Session.Host != null) GUILayout.Label($"ルームコード <b>{Session.Host.Code}</b>   IP {LanTransport.LocalIp()}", small);
+                    GUILayout.Label($"参加者 {s.Players.Count} / {LanHost.MaxPlayers}", small);
+                    foreach (var p in s.Players) GUILayout.Label($"・{p.Name}{(p.Id == 0 ? "（ホスト）" : "")}", small);
+                }
+                GUILayout.FlexibleSpace();
+                GUILayout.Label("撃って練習できます（得点は入りません）", small);
+                if (isHost) { if (GUILayout.Button($"ゲームスタート（{Balance.RoundSeconds:0}秒）", button, GUILayout.Height(50))) Session.HostStartRound(); }
+                else GUILayout.Label("ホストがスタートするのを待っています", label);
+                if (GUILayout.Button("タイトルへ", button, GUILayout.Height(40))) Session.BackToTitle();
+                GUILayout.EndArea();
+            }
+
+            // ---- リザルト
+            if (s.Phase == GamePhase.Result)
+            {
+                var inner = Panel(new Rect(W * 0.5f - 260, 140, 520, 420));
+                GUILayout.BeginArea(inner);
+                GUILayout.Label("<b>けっか</b>", new GUIStyle(label) { fontSize = 34, alignment = TextAnchor.MiddleCenter });
+                int rank = 1;
+                foreach (var p in s.Players.OrderByDescending(p => p.Score))
+                {
+                    var col = ColorUtility.ToHtmlStringRGB(GameView.PlayerColors[Mathf.Clamp(p.Id, 0, 3)] * 0.7f);
+                    GUILayout.Label($"{rank}位  <color=#{col}><b>{p.Name}</b></color>   {p.Score}点  （{p.Catches}匹）", new GUIStyle(label) { fontSize = 26 });
+                    rank++;
+                }
+                GUILayout.FlexibleSpace();
+                if (isHost) { if (GUILayout.Button("もう一回", button, GUILayout.Height(50))) Session.HostStartRound(); }
+                else GUILayout.Label("ホストの「もう一回」を待っています", label);
+                if (GUILayout.Button("タイトルへ", button, GUILayout.Height(40))) Session.BackToTitle();
+                GUILayout.EndArea();
+            }
+
+            if (Session.Mode == SessionMode.Client && !Session.Client.Connected)
+                Outlined(new Rect(0, H * 0.5f - 30, W, 60), "ホストとの通信が切れています…（Esc でタイトルへ）", 30, new Color(1f, 0.6f, 0.6f));
+
+            // 魚の点数表（左下）
+            if (s.Phase != GamePhase.Result)
+            {
+                var legend = Panel(new Rect(16, H - 160, 300, 144));
+                string txt = string.Join("\n", FishSpecies.All.Select(f => $"{f.Name}  {f.Points}点{(f.Hp > 1 ? $"（{f.Hp}発）" : "")}"));
+                GUI.Label(legend, txt, small);
+            }
+        }
+
+        void DrawControllerStatus()
+        {
+            var a = Session.Aim;
+            string st = a.UsingGun ? (a.Receiver.IsConnected(a.GunId) ? $"マグロ銃 接続中 ({a.Receiver.GetGun(a.GunId).BoardName})" : "マグロ銃 切断")
+                : "マウス操作（ドングル未接続） クリック/Space で発射";
+            GUI.Label(new Rect(W - 520, H - 30, 510, 26), st, new GUIStyle(small) { alignment = TextAnchor.LowerRight, normal = { textColor = Color.white } });
+        }
+    }
+}
