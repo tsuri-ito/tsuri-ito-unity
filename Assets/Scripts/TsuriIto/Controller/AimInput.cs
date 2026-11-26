@@ -40,6 +40,38 @@ namespace TsuriIto
         public float CenterYaw => centerYaw;
         /// <summary>銃の姿勢（ToUnity 済み）。銃がつながっていなければ null</summary>
         public Quaternion? GunRotation => UsingGun ? Receiver.ToUnity(Receiver.GetGun(GunId).RawQuat) : (Quaternion?)null;
+
+        /// <summary>3 姿勢キャリブレーションの結果（null なら従来の軸設定を使う）</summary>
+        public GunPoseCalibration PoseCalib { get; private set; }
+        public void SetPoseCalibration(GunPoseCalibration c)
+        {
+            PoseCalib = c;
+            if (c != null) { c.Save(); Recenter(); } else GunPoseCalibration.Delete();
+        }
+
+        /// <summary>トリガーを押したとき（デベロッパーツールのキャリブレーションで使う）</summary>
+        public event System.Action TriggerPressed;
+
+        /// <summary>
+        /// ゲームが解釈している銃の姿勢（+Z = 銃口、+Y = 銃の上。世界は +Z = 画面の正面、+Y = 上）。
+        /// 正面リセット・反転も反映済み。照準はこの銃口の向きから決まる。銃が無ければ null
+        /// </summary>
+        public Quaternion? GunPose
+        {
+            get
+            {
+                if (!UsingGun) return null;
+                var raw = Receiver.GetGun(GunId).RawQuat;
+                if (PoseCalib != null) return PoseCalib.Pose(raw);
+                // 従来の方法：ToUnity → 銃口の軸 → 正面リセット → 反転（反転は鏡に映すのと同じ）
+                Vector3 barrel = barrelAxis.sqrMagnitude > 0 ? barrelAxis.normalized : Vector3.right;
+                Vector3 bodyUp = Mathf.Abs(Vector3.Dot(barrel, Vector3.up)) < 0.9f ? Vector3.up : Vector3.forward;
+                var pose = Quaternion.Euler(0, -centerYaw, 0) * Receiver.ToUnity(raw) * Quaternion.LookRotation(barrel, bodyUp);
+                if (invertYaw) pose = new Quaternion(pose.x, -pose.y, -pose.z, pose.w);
+                if (invertPitch) pose = new Quaternion(-pose.x, pose.y, -pose.z, pose.w);
+                return pose;
+            }
+        }
         /// <summary>照準の角度（度、x = 上下, y = 左右）。感度・反転・範囲を反映した値</summary>
         public Vector2 AimAngles => smoothAim;
         bool centered;
@@ -54,6 +86,7 @@ namespace TsuriIto
         {
             Receiver = gameObject.AddComponent<GunReceiver>();
             LoadCalibration();
+            PoseCalib = GunPoseCalibration.Load();
             Receiver.ButtonEvent += OnButton;
             Receiver.GunConnected += id => { if (GunId < 0) { GunId = id; connectTime = Time.time; centered = false; } };
             Receiver.GunDisconnected += id => { if (id == GunId) GunId = -1; };
@@ -67,7 +100,7 @@ namespace TsuriIto
             if (e.Button == GunButton.Trigger)
             {
                 triggerHeld = e.Pressed;
-                if (e.Pressed) pendingFires++;
+                if (e.Pressed) { pendingFires++; TriggerPressed?.Invoke(); }
             }
             else if (e.Button == GunButton.Calib && e.Pressed) Recenter();
         }
@@ -113,7 +146,11 @@ namespace TsuriIto
 
         public void Recenter()
         {
-            if (UsingGun) centerYaw = BarrelYawPitch().yaw;
+            if (UsingGun)
+            {
+                if (PoseCalib != null) PoseCalib.Recenter(Receiver.GetGun(GunId).RawQuat);
+                else centerYaw = BarrelYawPitch().yaw;
+            }
             centered = true;
             smoothAim = Vector2.zero;
             Recentered?.Invoke();
@@ -137,11 +174,10 @@ namespace TsuriIto
             if (UsingGun && Receiver.IsConnected(GunId))
             {
                 if (!centered && Time.time - connectTime > 3f) Recenter();
-                var (p, y) = BarrelYawPitch();
-                float yaw = Mathf.DeltaAngle(centerYaw, y);
-                float pitch = p;
-                if (invertYaw) yaw = -yaw;
-                if (invertPitch) pitch = -pitch;
+                // 照準は「銃口の向き」だけから決める（ひねりが混ざらない）
+                Vector3 d = GunPose.Value * Vector3.forward;
+                float pitch = Mathf.Asin(Mathf.Clamp(d.y, -1f, 1f)) * Mathf.Rad2Deg;
+                float yaw = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
                 var target = new Vector2(Mathf.Clamp(pitch * sensitivity, -maxAngle.x, maxAngle.x),
                                          Mathf.Clamp(yaw * sensitivity, -maxAngle.y, maxAngle.y));
                 if ((target - smoothAim).magnitude > deadzone)
