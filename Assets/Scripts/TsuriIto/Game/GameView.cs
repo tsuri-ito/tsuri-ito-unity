@@ -37,6 +37,16 @@ namespace TsuriIto
         readonly Texture2D[] ringTex = new Texture2D[4];
         int lastEventSeq = -1;
 
+        /// <summary>表示中のものを全部消す（モードを切り替えて魚の番号が振り直されるとき）</summary>
+        public void Clear()
+        {
+            foreach (var v in fish.Values) Destroy(v.root.gameObject);
+            foreach (var v in nets.Values) Destroy(v.t.gameObject);
+            foreach (var c in crosshairs.Values) Destroy(c.gameObject);
+            fish.Clear(); nets.Clear(); crosshairs.Clear();
+            lastEventSeq = -1;
+        }
+
         public void Apply(WorldState s, bool interpolate)
         {
             // ---- 魚
