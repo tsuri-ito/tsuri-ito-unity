@@ -21,6 +21,13 @@ namespace TsuriIto
         string toast; float toastTimer;
         float recenterFlash;
 
+        // 演出用
+        readonly Dictionary<byte, float> shownScore = new Dictionary<byte, float>();
+        readonly Dictionary<byte, float> scoreBump = new Dictionary<byte, float>();
+        readonly Dictionary<byte, int[]> tally = new Dictionary<byte, int[]>();   // プレイヤーごとの、種類別の捕獲数
+        GamePhase lastPhase = GamePhase.Lobby;
+        float phaseTime, bannerAge;
+
         GUIStyle box, label, big, button, field, small;
         Texture2D boardTex, boardDarkTex, white;
         static readonly Color Ink = new Color(0.22f, 0.14f, 0.08f);
@@ -36,14 +43,23 @@ namespace TsuriIto
             switch (e.Type)
             {
                 case GameEventType.Catch:
-                    popups.Add(new Popup { world = e.Pos, text = e.Points > 0 ? $"{sp.Name} +{e.Points}" : sp.Name + " ゲット!", color = color, size = e.Points >= 1000 ? 1.6f : 1f });
+                {
+                    int combo = Session.State?.GetPlayer(e.Player)?.Combo ?? 0;
+                    string mult = combo > 0 ? $"  x{Balance.ComboMultiplier[combo]:0.0}" : "";
+                    popups.Add(new Popup { world = e.Pos, text = e.Points > 0 ? $"{sp.Name} +{e.Points}{mult}" : sp.Name + " ゲット!", color = color, size = e.Points >= 1000 ? 1.6f : 1f });
+                    if (e.Points > 0)
+                    {
+                        if (!tally.TryGetValue(e.Player, out var counts)) tally[e.Player] = counts = new int[FishSpecies.All.Length];
+                        counts[e.Species]++;
+                    }
+                }
                     if (sp.Pattern == FishPattern.Maguro) ShowBanner($"{PlayerName(e.Player)} がマグロを釣り上げた!!", color);
                     break;
                 case GameEventType.Hit:
                     popups.Add(new Popup { world = e.Pos, text = $"HIT! あと{HpLeftText(e)}", color = color, size = 0.8f });
                     break;
                 case GameEventType.MaguroAppear: ShowBanner("マグロ出現! 3発当てろ!", new Color(1f, 0.85f, 0.2f)); break;
-                case GameEventType.RoundStart: ShowBanner("スタート!", Color.white); break;
+                case GameEventType.RoundStart: ShowBanner("スタート!", Color.white); tally.Clear(); break;
                 case GameEventType.RoundEnd: ShowBanner("しゅうりょう!", Color.white); break;
             }
         }
@@ -55,13 +71,40 @@ namespace TsuriIto
         }
 
         string PlayerName(int id) => Session.State?.GetPlayer(id)?.Name ?? $"P{id + 1}";
-        void ShowBanner(string s, Color c) { banner = s; bannerTimer = 2.2f; bannerColor = c; }
+        void ShowBanner(string s, Color c) { banner = s; bannerTimer = 2.2f; bannerColor = c; bannerAge = 0; }
+
+        /// <summary>出てくるときに大きく → 元の大きさ、と弾む倍率</summary>
+        static float PopScale(float t, float overshoot = 1.3f)
+        {
+            if (t < 0.12f) return Mathf.Lerp(0.3f, overshoot, t / 0.12f);
+            return Mathf.Lerp(overshoot, 1f, Mathf.Clamp01((t - 0.12f) / 0.18f));
+        }
 
         void Update()
         {
             foreach (var p in popups) { p.t += Time.deltaTime; p.world += Vector3.up * Time.deltaTime * 1.2f; }
             popups.RemoveAll(p => p.t > 1.4f);
-            bannerTimer -= Time.deltaTime; toastTimer -= Time.deltaTime; recenterFlash -= Time.deltaTime;
+            bannerTimer -= Time.deltaTime; toastTimer -= Time.deltaTime; recenterFlash -= Time.deltaTime; bannerAge += Time.deltaTime;
+
+            var st = Session.State;
+            if (st != null)
+            {
+                if (st.Phase != lastPhase) { lastPhase = st.Phase; phaseTime = 0; }
+                phaseTime += Time.deltaTime;
+                // スコアは数字がくるくる増えていくように
+                foreach (var p in st.Players)
+                {
+                    shownScore.TryGetValue(p.Id, out float shown);
+                    if (p.Score < shown) shown = p.Score;   // 新しいラウンドで 0 に戻ったとき
+                    if (p.Score > shown)
+                    {
+                        shown = Mathf.MoveTowards(shown, p.Score, Mathf.Max(60f, (p.Score - shown) * 6f) * Time.deltaTime);
+                        scoreBump[p.Id] = 1f;
+                    }
+                    shownScore[p.Id] = shown;
+                    if (scoreBump.TryGetValue(p.Id, out float b)) scoreBump[p.Id] = Mathf.MoveTowards(b, 0, Time.deltaTime * 3f);
+                }
+            }
 
             var mouse = Mouse.current;
             if (mouse != null)
@@ -123,10 +166,15 @@ namespace TsuriIto
                 var pos = new Vector2(sp.x, Screen.height - sp.y) / Scale;
                 pos.x = Mathf.Clamp(pos.x, 200, W - 200);
                 pos.y = Mathf.Clamp(pos.y, 110, H - 60);
-                float a = Mathf.Clamp01(1.4f - p.t) * 1.5f;
-                Outlined(new Rect(pos.x - 200, pos.y - 30, 400, 60), p.text, Mathf.RoundToInt(30 * p.size), new Color(p.color.r, p.color.g, p.color.b, a));
+                float a = Mathf.Clamp01((1.4f - p.t) * 2.5f);
+                int fs = Mathf.RoundToInt(30 * p.size * PopScale(p.t));
+                Outlined(new Rect(pos.x - 250, pos.y - 40, 500, 80), p.text, fs, new Color(p.color.r, p.color.g, p.color.b, a));
             }
-            if (bannerTimer > 0) Outlined(new Rect(0, 150, W, 100), banner, 56, bannerColor);
+            if (bannerTimer > 0)
+            {
+                float ba = Mathf.Clamp01(bannerTimer * 3f);
+                Outlined(new Rect(0, 140, W, 120), banner, Mathf.RoundToInt(56 * PopScale(bannerAge, 1.4f)), new Color(bannerColor.r, bannerColor.g, bannerColor.b, ba));
+            }
             if (toastTimer > 0) Outlined(new Rect(0, H - 110, W, 40), toast, 24, Color.white);
             if (recenterFlash > 0) Outlined(new Rect(0, H * 0.5f + 40, W, 40), "正面リセット!", 28, Color.white);
             DrawControllerStatus();
@@ -207,7 +255,16 @@ namespace TsuriIto
             // ---- 上：時間とスコア
             var top = Panel(new Rect(16, 12, W - 32, 64));
             string time = s.Phase == GamePhase.Playing || s.Phase == GamePhase.Countdown ? $"のこり {Mathf.CeilToInt(s.TimeLeft)} 秒" : (s.Phase == GamePhase.Lobby ? "れんしゅう中" : "おわり");
-            GUI.Label(new Rect(top.x, top.y - 2, 220, 40), $"<b>{time}</b>", new GUIStyle(label) { fontSize = 26 });
+            bool hurry = s.Phase == GamePhase.Playing && s.TimeLeft <= 10f;
+            var timeStyle = new GUIStyle(label) { fontSize = 26 };
+            if (hurry)
+            {
+                // 残り 10 秒：赤く、1 秒ごとにどくんと大きくなる
+                float beat = 1f - Mathf.Repeat(s.TimeLeft, 1f);
+                timeStyle.fontSize = Mathf.RoundToInt(26 + 10 * Mathf.Exp(-beat * 6f));
+                timeStyle.normal.textColor = new Color(0.8f, 0.1f, 0.05f);
+            }
+            GUI.Label(new Rect(top.x, top.y - 6, 230, 46), $"<b>{time}</b>", timeStyle);
             float x = top.x + 240;
             foreach (var p in s.Players.OrderBy(p => p.Id))
             {
@@ -215,12 +272,30 @@ namespace TsuriIto
                 GUI.color = col; GUI.DrawTexture(new Rect(x, top.y + 4, 18, 18), white); GUI.color = Color.white;
                 string combo = p.Combo > 0 ? $" <color=#b03000>x{Balance.ComboMultiplier[p.Combo]:0.0}</color>" : "";
                 string mine = p.Id == me ? "(じぶん) " : "";
-                GUI.Label(new Rect(x + 24, top.y - 2, 260, 40), $"{mine}{p.Name}  <b>{p.Score}</b>点{combo}", label);
+                shownScore.TryGetValue(p.Id, out float shown);
+                scoreBump.TryGetValue(p.Id, out float bump);
+                var scoreStyle = new GUIStyle(label) { fontSize = Mathf.RoundToInt(22 + bump * 5) };
+                GUI.Label(new Rect(x + 24, top.y - 4, 270, 44), $"{mine}{p.Name}  <b>{Mathf.RoundToInt(shown)}</b>点{combo}", scoreStyle);
                 x += 290;
             }
 
             // ---- 中央：カウントダウン
-            if (s.Phase == GamePhase.Countdown) Outlined(new Rect(0, 250, W, 200), Mathf.CeilToInt(s.Countdown).ToString(), 160, Color.white);
+            if (s.Phase == GamePhase.Countdown)
+            {
+                float frac = 1f - Mathf.Repeat(s.Countdown, 1f);   // 数字が変わった直後 = 0
+                Outlined(new Rect(0, 200, W, 300), Mathf.CeilToInt(s.Countdown).ToString(), Mathf.RoundToInt(160 * PopScale(frac, 1.5f)),
+                         new Color(1f, 1f, 1f, Mathf.Clamp01((1f - frac) * 3f)));
+                Outlined(new Rect(0, 470, W, 50), "銃を正面に向けて構えて!", 28, Color.white);
+            }
+
+            // ---- コンボ（自分）
+            var mePlayer = s.GetPlayer(me);
+            if (mePlayer != null && mePlayer.Combo > 0 && s.Phase == GamePhase.Playing)
+            {
+                float pulse = 1f + Mathf.Sin(Time.time * 10f) * 0.06f;
+                var cc = Color.Lerp(new Color(1f, 0.85f, 0.3f), new Color(1f, 0.35f, 0.2f), mePlayer.Combo / 3f);
+                Outlined(new Rect(0, H - 120, W, 60), $"コンボ x{Balance.ComboMultiplier[mePlayer.Combo]:0.0}!", Mathf.RoundToInt(40 * pulse), cc);
+            }
 
             // ---- ロビー
             if (s.Phase == GamePhase.Lobby)
@@ -246,15 +321,40 @@ namespace TsuriIto
             // ---- リザルト
             if (s.Phase == GamePhase.Result)
             {
-                var inner = Panel(new Rect(W * 0.5f - 260, 140, 520, 420));
+                var ranked = s.Players.OrderByDescending(p => p.Score).ToList();
+                float h = 150 + ranked.Count * 110 + 110;
+                var inner = Panel(new Rect(W * 0.5f - 330, Mathf.Max(90, (H - h) * 0.5f), 660, h));
                 GUILayout.BeginArea(inner);
-                GUILayout.Label("<b>けっか</b>", new GUIStyle(label) { fontSize = 34, alignment = TextAnchor.MiddleCenter });
-                int rank = 1;
-                foreach (var p in s.Players.OrderByDescending(p => p.Score))
+                GUILayout.Label("<b>けっか</b>", new GUIStyle(label) { fontSize = 40, alignment = TextAnchor.MiddleCenter });
+                GUILayout.Space(10);
+                // 下の順位から 1 人ずつ発表する
+                for (int i = 0; i < ranked.Count; i++)
                 {
+                    var p = ranked[i];
+                    float showAt = 0.6f + (ranked.Count - 1 - i) * 0.7f;
+                    float age = phaseTime - showAt;
+                    if (age < 0) { GUILayout.Space(110); continue; }
                     var col = ColorUtility.ToHtmlStringRGB(GameView.PlayerColors[Mathf.Clamp(p.Id, 0, 3)] * 0.7f);
-                    GUILayout.Label($"{rank}位  <color=#{col}><b>{p.Name}</b></color>   {p.Score}点  （{p.Catches}匹）", new GUIStyle(label) { fontSize = 26 });
-                    rank++;
+                    bool winner = i == 0 && ranked.Count > 1;
+                    var rowStyle = new GUIStyle(label) { fontSize = Mathf.RoundToInt((winner ? 32 : 27) * PopScale(age, 1.2f)) };
+                    string rankText = winner ? "<color=#c08000>★ 1位</color>" : $"{i + 1}位";
+                    GUILayout.Label($"{rankText}  <color=#{col}><b>{p.Name}</b></color>   <b>{p.Score}</b>点  （{p.Catches}匹）", rowStyle, GUILayout.Height(46));
+                    // 種類別に、魚の絵と数
+                    var row = GUILayoutUtility.GetRect(600, 56);
+                    tally.TryGetValue(p.Id, out var counts);
+                    float fx = row.x + 20;
+                    for (int k = 0; k < FishSpecies.All.Length; k++)
+                    {
+                        int n = counts != null ? counts[k] : 0;
+                        var tex = CardboardArt.FishTextures(FishSpecies.All[k])[0];
+                        GUI.color = n > 0 ? Color.white : new Color(1, 1, 1, 0.25f);
+                        float iw = 74, ih = iw * tex.height / tex.width;
+                        GUI.DrawTexture(new Rect(fx, row.y + (40 - ih) * 0.5f, iw, ih), tex);
+                        GUI.color = Color.white;
+                        GUI.Label(new Rect(fx + iw + 2, row.y + 6, 40, 30), n > 0 ? $"x{n}" : "", label);
+                        fx += 118;
+                    }
+                    GUILayout.Space(8);
                 }
                 GUILayout.FlexibleSpace();
                 if (isHost) { if (GUILayout.Button("もう一回", button, GUILayout.Height(50))) Session.HostStartRound(); }
@@ -269,9 +369,16 @@ namespace TsuriIto
             // 魚の点数表（左下）
             if (s.Phase != GamePhase.Result)
             {
-                var legend = Panel(new Rect(16, H - 160, 300, 144));
-                string txt = string.Join("\n", FishSpecies.All.Select(f => $"{f.Name}  {f.Points}点{(f.Hp > 1 ? $"（{f.Hp}発）" : "")}"));
-                GUI.Label(legend, txt, small);
+                var legend = Panel(new Rect(16, H - 196, 330, 180));
+                for (int k = 0; k < FishSpecies.All.Length; k++)
+                {
+                    var f = FishSpecies.All[k];
+                    var tex = CardboardArt.FishTextures(f)[0];
+                    float iy = legend.y + k * 30;
+                    float iw = 52, ih = Mathf.Min(28, iw * tex.height / tex.width);
+                    GUI.DrawTexture(new Rect(legend.x, iy + (28 - ih) * 0.5f, iw, ih), tex, ScaleMode.ScaleToFit);
+                    GUI.Label(new Rect(legend.x + 60, iy + 2, 240, 28), $"{f.Name}  <b>{f.Points}</b>点{(f.Hp > 1 ? $"（{f.Hp}発）" : "")}", small);
+                }
             }
         }
 
