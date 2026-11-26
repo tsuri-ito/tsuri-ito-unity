@@ -1,3 +1,4 @@
+using System;
 using GunController;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -88,15 +89,74 @@ namespace TsuriIto
             LoadCalibration();
             PoseCalib = GunPoseCalibration.Load();
             Receiver.ButtonEvent += OnButton;
-            Receiver.GunConnected += id => { if (GunId < 0) { GunId = id; connectTime = Time.time; centered = false; } };
+            BoundMac = PlayerPrefs.GetString(BindPref, "");
             Receiver.GunDisconnected += id => { if (id == GunId) GunId = -1; };
+        }
+
+        // ---------------------------------------------------------------- どの銃を使うか
+        // 近くに友だちの銃があると、ドングルはその電波も拾う。なので「自分の銃」を MAC で覚えておき、それだけを使う。
+        // - 覚えた MAC があれば、その銃だけを使う
+        // - 覚えていなければ、見えている銃が 1 丁だけのとき自動で使う（2 丁以上なら「銃を選ぶ」で引き金を引いてもらう）
+        const string BindPref = "gun.boundMac";
+        /// <summary>自分の銃として覚えている MAC（空 = まだ決めていない）</summary>
+        public string BoundMac { get; private set; }
+        /// <summary>「銃を選ぶ」中：次に引き金を引いた銃を自分の銃にする</summary>
+        public bool Picking { get; private set; }
+        public event Action<string> GunBound;
+
+        public void StartPicking() { Picking = true; GunId = -1; }
+        public void CancelPicking() => Picking = false;
+
+        /// <summary>見えている銃の数（他の人の銃も含む）</summary>
+        public int VisibleGunCount
+        {
+            get { int n = 0; for (int i = 0; i < GunReceiver.MaxGuns; i++) if (Receiver.IsConnected(i)) n++; return n; }
+        }
+
+        bool ShouldAutoBind(int id)
+        {
+            string mac = Receiver.GetGun(id).Mac;
+            if (!string.IsNullOrEmpty(BoundMac)) return mac == BoundMac;
+            return VisibleGunCount == 1 && Receiver.IsConnected(id);
+        }
+
+        void Bind(int id, bool remember)
+        {
+            GunId = id; connectTime = Time.time; centered = false; Picking = false;
+            string mac = Receiver.GetGun(id).Mac;
+            if (remember && !string.IsNullOrEmpty(mac))
+            {
+                BoundMac = mac;
+                PlayerPrefs.SetString(BindPref, mac); PlayerPrefs.Save();
+            }
+            GunBound?.Invoke(Receiver.GetGun(id).BoardName);
+            LedBlink(2);
+        }
+
+        /// <summary>覚えている銃を忘れる（次につながった銃 / 引き金を引いた銃を使う）</summary>
+        public void ForgetGun()
+        {
+            BoundMac = ""; PlayerPrefs.DeleteKey(BindPref); PlayerPrefs.Save();
+            GunId = -1;
+        }
+
+        /// <summary>まだ銃を決めていないとき、毎フレーム見直す（同じフレームに 2 丁見えた場合も取り違えない）</summary>
+        void TryAutoBind()
+        {
+            if (GunId >= 0 || Picking || Receiver.IsFake) return;
+            for (int i = 0; i < GunReceiver.MaxGuns; i++)
+                if (Receiver.IsConnected(i) && ShouldAutoBind(i)) { Bind(i, false); return; }
         }
 
         void OnButton(GunButtonEvent e)
         {
             if (Receiver.IsFake) return;   // 仮データ（Space キー）はマウス側で扱う
-            if (GunId < 0) GunId = e.GunId;
-            if (e.GunId != GunId) return;
+            if (Picking)
+            {
+                if (e.Button == GunButton.Trigger && e.Pressed) Bind(e.GunId, true);
+                return;   // 選んだときの引き金では撃たない
+            }
+            if (e.GunId != GunId) return;   // 他の人の銃
             if (e.Button == GunButton.Trigger)
             {
                 triggerHeld = e.Pressed;
@@ -170,6 +230,7 @@ namespace TsuriIto
             var kb = Keyboard.current;
             var mouse = Mouse.current;
             if (kb != null && kb.rKey.wasPressedThisFrame) Recenter();
+            TryAutoBind();
 
             if (UsingGun && Receiver.IsConnected(GunId))
             {

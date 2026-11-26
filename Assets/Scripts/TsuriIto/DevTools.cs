@@ -186,9 +186,30 @@ namespace TsuriIto
                 GUILayout.Label(connected ? $"<color=#7f7>●</color> {g.BoardName} 接続中  {rx.PacketsPerSecond}/秒  IMU {(g.ImuOk ? "OK" : "<color=#f77>NG</color>")}"
                                           : "<color=#f77>●</color> 銃からデータが来ていません", text);
             }
+            else if (!rx.IsFake && aim.VisibleGunCount > 0)
+                GUILayout.Label($"<color=#fd5>●</color> 銃が {aim.VisibleGunCount} 丁見えています。どれが自分の銃か選んでください", text);
             else GUILayout.Label("<color=#f97>●</color> ドングルなし（マウス操作）", text);
             if (GUILayout.Button("再接続", btn, GUILayout.Width(100))) rx.Reconnect();
             GUILayout.EndHorizontal();
+
+            // ---- 自分の銃（近くの友だちの銃と混ざらないよう、MAC で覚える）
+            if (!rx.IsFake)
+            {
+                GUILayout.BeginHorizontal();
+                if (aim.Picking)
+                {
+                    GUILayout.Label("<color=#fd5><b>自分の銃の引き金を引いてください</b></color>", text);
+                    if (GUILayout.Button("やめる", btn, GUILayout.Width(100))) aim.CancelPicking();
+                }
+                else
+                {
+                    string mine = string.IsNullOrEmpty(aim.BoundMac) ? "未登録" : GunReceiver.BoardNameOf(aim.BoundMac);
+                    GUILayout.Label($"自分の銃: {mine}  （見えている銃 {aim.VisibleGunCount} 丁）", text);
+                    if (GUILayout.Button("銃を選ぶ", btn, GUILayout.Width(110))) aim.StartPicking();
+                    if (!string.IsNullOrEmpty(aim.BoundMac) && GUILayout.Button("忘れる", btn, GUILayout.Width(90))) aim.ForgetGun();
+                }
+                GUILayout.EndHorizontal();
+            }
 
             // ---- キャリブレーション
             GUILayout.Space(10);

@@ -390,6 +390,8 @@ namespace TsuriIto
         {
             var a = Session.Aim;
             string st = a.UsingGun ? (a.Receiver.IsConnected(a.GunId) ? $"マグロ銃 接続中 ({a.Receiver.GetGun(a.GunId).BoardName})" : "マグロ銃 切断")
+                : (!a.Receiver.IsFake && a.VisibleGunCount > 0)
+                    ? (a.Picking ? "自分のマグロ銃の引き金を引いてください" : $"マグロ銃が {a.VisibleGunCount} 丁見えています → F1「銃を選ぶ」")
                 : "マウス操作（ドングル未接続） クリック/Space で発射";
             GUI.Label(new Rect(W - 520, H - 30, 510, 26), st, new GUIStyle(small) { alignment = TextAnchor.LowerRight, normal = { textColor = Color.white } });
         }

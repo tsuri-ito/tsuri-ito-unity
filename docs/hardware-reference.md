@@ -97,4 +97,12 @@ Unity からは `GunReceiver.LedOn() / LedOff() / LedBlink(on,off) / LedBlinkTim
 | 銃の USB シリアルを誰も読まないと詰まる | ファーム側で対策済み（`Serial.setTxTimeoutMs(0)`） |
 | XIAO と SuperMini は同じポート名になりうる | 書き込み前に MAC で確認（HardWare-Study の CLAUDE.md） |
 
+### 複数の銃（2 台の Mac で対戦するとき）
+
+- 銃もドングルも ESP-NOW のブロードキャストなので、近くにある**他人の銃のデータも自分のドングルに届く**。
+- 銃のファーム（`Arduino/Gun/Gun.ino`）は、自分の MAC から GUN_ID を決める。どの XIAO にも同じスケッチを書き込めばよい。
+  XIAO-C = 0、XIAO-A = 1、XIAO-B = 2、それ以外 = 3。LED の命令はこの ID 宛てに送るので、他人の銃は光らない。
+- Unity 側（`AimInput`）は「自分の銃」の MAC を PlayerPrefs `gun.boundMac` に覚え、その銃だけを使う。
+  覚えていないときは、見えている銃が 1 丁だけなら自動で使う。2 丁以上見えたら F1 →「銃を選ぶ」→ 自分の銃の引き金を引く。
+
 既知のボード: XIAO-A `80:F1:B2:61:86:C8` / XIAO-B `1C:DB:D4:EC:E1:F4` / XIAO-C `1C:DB:D4:EC:E1:BC`（試作銃）/ ドングル `88:56:A6:7B:B0:64`

@@ -69,6 +69,7 @@ namespace TsuriIto
 
             Aim = gameObject.AddComponent<AimInput>();
             Aim.Cam = Stage.Cam;
+            Aim.GunBound += name => Hud?.Toast($"マグロ銃 {name} を使います");
             Hud = gameObject.AddComponent<GameHud>();
             Hud.Session = this;
             gameObject.AddComponent<DevTools>().Session = this;
