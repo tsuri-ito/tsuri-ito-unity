@@ -1,0 +1,76 @@
+using System;
+using System.Linq;
+using UnityEngine;
+
+namespace TsuriIto
+{
+    /// <summary>
+    /// 動作確認用。起動引数で動く（ふだんは何もしない）。
+    ///   -autotest &lt;dir&gt;   : ひとりプレイを始め、自動で魚を狙って撃ち、数秒ごとに dir へスクリーンショットを保存して終了
+    ///   -autohost / -autojoin : 通信のテスト（ホストを作る / 見つけたルームに入る）。-autotest と組み合わせる
+    /// </summary>
+    public class DevAutoTest : MonoBehaviour
+    {
+        GameSession session;
+        string dir;
+        float t;
+        int shot;
+        bool host, join;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Boot()
+        {
+            var args = Environment.GetCommandLineArgs();
+            int i = Array.IndexOf(args, "-autotest");
+            if (i < 0 || i + 1 >= args.Length) return;
+            var go = new GameObject("DevAutoTest");
+            var d = go.AddComponent<DevAutoTest>();
+            d.dir = args[i + 1];
+            d.host = args.Contains("-autohost");
+            d.join = args.Contains("-autojoin");
+        }
+
+        void Update()
+        {
+            if (session == null) { session = FindAnyObjectByType<GameSession>(); if (session == null) return; }
+            float prev = t;
+            t += Time.unscaledDeltaTime;
+            bool At(float s) => prev < s && t >= s;
+
+            if (At(2f)) Capture("title");
+            if (At(2.5f))
+            {
+                session.PlayerName = host ? "HostBot" : join ? "GuestBot" : "SoloBot";
+                if (host) session.CreateRoom();
+                else if (join) session.SearchRooms();
+                else session.StartSolo();
+            }
+            if (join && session.Client != null && session.Client.Joined == null && session.Client.Rooms.Count > 0)
+                session.JoinRoom(session.Client.Rooms[0], session.Client.Rooms[0].Code);
+            if (host && At(9f)) session.HostStartRound();
+
+            // 一番近い魚を狙って撃つ
+            var s = session.State;
+            if (s != null && Time.frameCount % 25 == 0 && s.Fish.Count > 0)
+            {
+                var cam = session.Stage.Cam.transform.position;
+                var f = s.Fish.OrderBy(x => Mathf.Abs(x.Pos.x)).First();
+                var sp = FishSpecies.Get(f.Species);
+                var lead = f.Pos + Vector3.right * f.Dir * sp.Speed * ((f.Pos - cam).magnitude / Balance.NetSpeed);
+                var dir = (lead - cam).normalized;
+                if (session.Mode == SessionMode.Client) { session.Client.SetAim(dir); session.Client.Fire(); }
+                else if (session.Sim != null) { session.Sim.SetAim(0, dir); session.Sim.Fire(0, dir); }
+            }
+
+            for (int k = 1; k <= 6; k++) if (At(4f + k * 2.5f)) Capture("play" + k);
+            if (t > 21f) Application.Quit();
+        }
+
+        void Capture(string name)
+        {
+            var path = System.IO.Path.Combine(dir, $"{++shot:00}_{(host ? "host" : join ? "guest" : "solo")}_{name}.png");
+            ScreenCapture.CaptureScreenshot(path);
+            Debug.Log("AutoTest screenshot: " + path);
+        }
+    }
+}
