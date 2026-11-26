@@ -8,6 +8,7 @@ namespace TsuriIto
     /// 動作確認用。起動引数で動く（ふだんは何もしない）。
     ///   -autotest &lt;dir&gt;   : ひとりプレイを始め、自動で魚を狙って撃ち、数秒ごとに dir へスクリーンショットを保存して終了
     ///   -autohost / -autojoin : 通信のテスト（ホストを作る / 見つけたルームに入る）。-autotest と組み合わせる
+    ///   -devtools             : 起動時にデベロッパーツールを開く
     /// </summary>
     public class DevAutoTest : MonoBehaviour
     {
@@ -28,6 +29,7 @@ namespace TsuriIto
             d.dir = args[i + 1];
             d.host = args.Contains("-autohost");
             d.join = args.Contains("-autojoin");
+            if (args.Contains("-devtools")) DevTools.Toggle();
         }
 
         void Update()
