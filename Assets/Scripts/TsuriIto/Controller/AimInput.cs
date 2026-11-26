@@ -36,6 +36,12 @@ namespace TsuriIto
         public event System.Action Recentered;
 
         float centerYaw;
+        /// <summary>正面リセットしたときの銃口の水平方位（度）</summary>
+        public float CenterYaw => centerYaw;
+        /// <summary>銃の姿勢（ToUnity 済み）。銃がつながっていなければ null</summary>
+        public Quaternion? GunRotation => UsingGun ? Receiver.ToUnity(Receiver.GetGun(GunId).RawQuat) : (Quaternion?)null;
+        /// <summary>照準の角度（度、x = 上下, y = 左右）。感度・反転・範囲を反映した値</summary>
+        public Vector2 AimAngles => smoothAim;
         bool centered;
         float connectTime;
         Vector2 smoothAim;   // x = pitch, y = yaw（度）
@@ -47,6 +53,7 @@ namespace TsuriIto
         void Awake()
         {
             Receiver = gameObject.AddComponent<GunReceiver>();
+            LoadCalibration();
             Receiver.ButtonEvent += OnButton;
             Receiver.GunConnected += id => { if (GunId < 0) { GunId = id; connectTime = Time.time; centered = false; } };
             Receiver.GunDisconnected += id => { if (id == GunId) GunId = -1; };
@@ -63,6 +70,45 @@ namespace TsuriIto
                 if (e.Pressed) pendingFires++;
             }
             else if (e.Button == GunButton.Calib && e.Pressed) Recenter();
+        }
+
+        // ---------------------------------------------------------------- 軸設定の保存（ビルドしたアプリでも残る）
+        const string Pref = "gunCalib.";
+
+        /// <summary>デベロッパーツールで決めた軸設定を読み込む（保存が無ければ確定値＝docs/hardware-reference.md 5章のまま）</summary>
+        public void LoadCalibration()
+        {
+            if (!PlayerPrefs.HasKey(Pref + "unityX")) return;
+            Receiver.unityX = (SensorAxis)PlayerPrefs.GetInt(Pref + "unityX");
+            Receiver.unityY = (SensorAxis)PlayerPrefs.GetInt(Pref + "unityY");
+            Receiver.unityZ = (SensorAxis)PlayerPrefs.GetInt(Pref + "unityZ");
+            barrelAxis = new Vector3(PlayerPrefs.GetFloat(Pref + "barrelX"), PlayerPrefs.GetFloat(Pref + "barrelY"), PlayerPrefs.GetFloat(Pref + "barrelZ"));
+            invertYaw = PlayerPrefs.GetInt(Pref + "invertYaw") != 0;
+            invertPitch = PlayerPrefs.GetInt(Pref + "invertPitch") != 0;
+            sensitivity = PlayerPrefs.GetFloat(Pref + "sensitivity", sensitivity);
+        }
+
+        public void SaveCalibration()
+        {
+            PlayerPrefs.SetInt(Pref + "unityX", (int)Receiver.unityX);
+            PlayerPrefs.SetInt(Pref + "unityY", (int)Receiver.unityY);
+            PlayerPrefs.SetInt(Pref + "unityZ", (int)Receiver.unityZ);
+            PlayerPrefs.SetFloat(Pref + "barrelX", barrelAxis.x);
+            PlayerPrefs.SetFloat(Pref + "barrelY", barrelAxis.y);
+            PlayerPrefs.SetFloat(Pref + "barrelZ", barrelAxis.z);
+            PlayerPrefs.SetInt(Pref + "invertYaw", invertYaw ? 1 : 0);
+            PlayerPrefs.SetInt(Pref + "invertPitch", invertPitch ? 1 : 0);
+            PlayerPrefs.SetFloat(Pref + "sensitivity", sensitivity);
+            PlayerPrefs.Save();
+        }
+
+        /// <summary>保存した設定を消して、確定値（2026-11-26）に戻す</summary>
+        public void ResetCalibration()
+        {
+            foreach (var k in new[] { "unityX", "unityY", "unityZ", "barrelX", "barrelY", "barrelZ", "invertYaw", "invertPitch", "sensitivity" })
+                PlayerPrefs.DeleteKey(Pref + k);
+            Receiver.unityX = SensorAxis.MinusY; Receiver.unityY = SensorAxis.MinusX; Receiver.unityZ = SensorAxis.MinusZ;
+            barrelAxis = Vector3.right; invertYaw = true; invertPitch = false; sensitivity = 1.5f;
         }
 
         public void Recenter()
