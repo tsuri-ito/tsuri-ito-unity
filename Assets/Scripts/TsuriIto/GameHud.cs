@@ -21,7 +21,6 @@ namespace TsuriIto
         string toast; float toastTimer;
         float recenterFlash;
 
-        Font font;
         GUIStyle box, label, big, button, field, small;
         Texture2D boardTex, boardDarkTex, white;
         static readonly Color Ink = new Color(0.22f, 0.14f, 0.08f);
@@ -82,18 +81,19 @@ namespace TsuriIto
         void Styles()
         {
             if (box != null) return;
-            font = Font.CreateDynamicFontFromOSFont(new[] { "Hiragino Maru Gothic ProN", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Arial Unicode MS", "Arial" }, 24);
+            // フォントは Unity 標準（日本語は OS のフォントに自動で切り替わる）。
+            // CreateDynamicFontFromOSFont を複数スタイルで使うと文字が化けたため使わない
             white = Tex(Color.white);
             boardTex = Tex(new Color(0.80f, 0.63f, 0.42f, 0.95f));
             boardDarkTex = Tex(new Color(0.55f, 0.40f, 0.25f, 0.95f));
             box = new GUIStyle { normal = { background = boardTex }, border = new RectOffset(2, 2, 2, 2), padding = new RectOffset(16, 16, 12, 12) };
-            label = new GUIStyle { font = font, fontSize = 22, normal = { textColor = Ink }, wordWrap = true, richText = true };
+            label = new GUIStyle { fontSize = 22, normal = { textColor = Ink }, wordWrap = true, richText = true };
             small = new GUIStyle(label) { fontSize = 16 };
             big = new GUIStyle(label) { fontSize = 64, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
-            button = new GUIStyle { font = font, fontSize = 24, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(10, 10, 8, 8),
+            button = new GUIStyle { fontSize = 24, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(10, 10, 8, 8),
                 normal = { background = boardDarkTex, textColor = Color.white }, hover = { background = Tex(new Color(0.85f, 0.45f, 0.2f)), textColor = Color.white },
                 active = { background = Tex(new Color(0.65f, 0.30f, 0.1f)), textColor = Color.white } };
-            field = new GUIStyle(GUI.skin.textField) { font = font, fontSize = 22, padding = new RectOffset(8, 8, 6, 6) };
+            field = new GUIStyle(GUI.skin.textField) { fontSize = 22, padding = new RectOffset(8, 8, 6, 6) };
         }
 
         static Texture2D Tex(Color c) { var t = new Texture2D(1, 1); t.SetPixel(0, 0, c); t.Apply(); return t; }
@@ -120,6 +120,8 @@ namespace TsuriIto
                 var sp = Session.Stage.Cam.WorldToScreenPoint(p.world);
                 if (sp.z < 0) continue;
                 var pos = new Vector2(sp.x, Screen.height - sp.y) / Scale;
+                pos.x = Mathf.Clamp(pos.x, 200, W - 200);
+                pos.y = Mathf.Clamp(pos.y, 110, H - 60);
                 float a = Mathf.Clamp01(1.4f - p.t) * 1.5f;
                 Outlined(new Rect(pos.x - 200, pos.y - 30, 400, 60), p.text, Mathf.RoundToInt(30 * p.size), new Color(p.color.r, p.color.g, p.color.b, a));
             }
