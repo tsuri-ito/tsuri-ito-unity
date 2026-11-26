@@ -44,6 +44,7 @@ namespace TsuriIto
                 CardboardArt.NewMaterial(CardboardArt.Circle(Color.clear, Color.white, 0.12f), 0.3f),            // Ring
                 CardboardArt.NewMaterial(PaperBit(), 0.5f),                                                     // Paper
             };
+            foreach (var m in mats) CardboardArt.Translucent(m);
             for (int i = 0; i < Max; i++)
             {
                 var go = new GameObject("fx");

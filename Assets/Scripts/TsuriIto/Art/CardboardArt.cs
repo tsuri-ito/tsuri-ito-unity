@@ -16,6 +16,9 @@ namespace TsuriIto
         static readonly Dictionary<int, Texture2D[]> fishCache = new Dictionary<int, Texture2D[]>();
         static Mesh quad;
 
+        /// <summary>半透明で、後ろの物を隠さない（奥行きを書き込まない）マテリアルにする</summary>
+        public static Material Translucent(Material m) { m.SetFloat("_ZWrite", 0f); m.renderQueue = 3100; return m; }
+
         public static Material NewMaterial(Texture tex, float cutoff = 0.5f)
         {
             if (shader == null) shader = Shader.Find("TsuriIto/CardboardUnlit") ?? Shader.Find("Universal Render Pipeline/Unlit");

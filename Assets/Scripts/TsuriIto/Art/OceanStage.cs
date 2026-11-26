@@ -89,7 +89,7 @@ namespace TsuriIto
                 var sh = CardboardArt.Card("LightShaft", shaftTex, new Vector2(R(2.5f, 5f), 28f), transform, 0f);
                 sh.transform.position = new Vector3(-24f + i * 8f + R(-2, 2), 4f, R(16, 31));
                 sh.transform.rotation = Quaternion.Euler(0, 0, R(12f, 22f));
-                var m = sh.GetComponent<Renderer>().material;
+                var m = CardboardArt.Translucent(sh.GetComponent<Renderer>().material);
                 shafts.Add(new Shaft { t = sh.transform, m = m, phase = R(0, 6), alpha = R(0.25f, 0.45f) });
             }
 

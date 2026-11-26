@@ -7,12 +7,13 @@ Shader "TsuriIto/CardboardUnlit"
         _MainTex ("Texture", 2D) = "white" {}
         _Color ("Tint", Color) = (1,1,1,1)
         _Cutoff ("Cutoff", Range(0,1)) = 0.5
+        [Enum(Off,0,On,1)] _ZWrite ("ZWrite", Float) = 1   // 半透明（光の筋・泡・エフェクト）は Off
     }
     SubShader
     {
         Tags { "Queue"="Transparent" "RenderType"="Transparent" "IgnoreProjector"="True" }
         Cull Off
-        ZWrite On
+        ZWrite [_ZWrite]
         Blend SrcAlpha OneMinusSrcAlpha
 
         Pass
