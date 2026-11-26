@@ -105,6 +105,7 @@ namespace TsuriIto
             GUI.matrix = Matrix4x4.Scale(new Vector3(Scale, Scale, 1));
 
             var s = Session.State;
+            if (DevTools.IsOpen) { DrawControllerStatus(); return; }   // 銃モデルが隠れないよう、ゲームの表示は消す
             switch (Session.Mode)
             {
                 case SessionMode.Title: DrawTitle(); break;
@@ -158,7 +159,7 @@ namespace TsuriIto
             Outlined(new Rect(0, 60, W, 110), "マグロ銃 つりいと", 80, new Color(1f, 0.9f, 0.6f));
             Outlined(new Rect(0, 150, W, 40), "段ボールの海で、網を撃って魚をつかまえろ!", 26, Color.white);
 
-            var inner = Panel(new Rect(W * 0.5f - 230, 230, 460, 400));
+            var inner = Panel(new Rect(W * 0.5f - 230, 220, 460, 470));
             GUILayout.BeginArea(inner);
             GUILayout.Label("なまえ", label);
             Session.PlayerName = GUILayout.TextField(Session.PlayerName ?? "", 12, field);
@@ -170,6 +171,8 @@ namespace TsuriIto
             if (GUILayout.Button("ルームをさがして入る", button, GUILayout.Height(54))) Session.SearchRooms();
             GUILayout.Space(12);
             GUILayout.Label("銃を正面に向けて キャリブボタン / トリガー長押し / R で正面リセット", small);
+            GUILayout.Space(6);
+            if (GUILayout.Button("デベロッパーツール（F1）", button, GUILayout.Height(40))) DevTools.Toggle();
             GUILayout.EndArea();
         }
 

@@ -64,6 +64,7 @@ namespace TsuriIto
             Aim.Cam = Stage.Cam;
             Hud = gameObject.AddComponent<GameHud>();
             Hud.Session = this;
+            gameObject.AddComponent<DevTools>().Session = this;
 
             attract = new GameSimulation();
             attract.Origin = Stage.Cam.transform.position;
@@ -144,7 +145,7 @@ namespace TsuriIto
 
                 case SessionMode.Solo:
                 case SessionMode.Host:
-                    if (Aim.FireDown && !Hud.MenuOpen && Sim.Fire(0, Aim.AimDirection)) Aim.LedPulse();
+                    if (Aim.FireDown && !Hud.MenuOpen && !DevTools.IsOpen && Sim.Fire(0, Aim.AimDirection)) Aim.LedPulse();
                     Sim.SetAim(0, Aim.AimDirection);
                     Sim.Tick(dt);
                     Host?.Update(dt);
@@ -154,7 +155,7 @@ namespace TsuriIto
 
                 case SessionMode.Client:
                     Client.SetAim(Aim.AimDirection);
-                    if (Aim.FireDown && !Hud.MenuOpen && Client.PlayerId >= 0) { Client.Fire(); Aim.LedPulse(); }
+                    if (Aim.FireDown && !Hud.MenuOpen && !DevTools.IsOpen && Client.PlayerId >= 0) { Client.Fire(); Aim.LedPulse(); }
                     Client.Update(dt);
                     View.LocalPlayerId = Client.PlayerId;
                     if (Client.HasSnapshot) Show(Client.State, true);
