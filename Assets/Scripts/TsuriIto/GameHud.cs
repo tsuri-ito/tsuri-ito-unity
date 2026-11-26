@@ -112,6 +112,7 @@ namespace TsuriIto
                 var mp = mouse.position.ReadValue();
                 var guiPos = new Vector2(mp.x, Screen.height - mp.y) / Scale;
                 MenuOpen = Session.Mode == SessionMode.Title || panels.Any(r => r.Contains(guiPos));
+                if (MenuOpen && mouse.leftButton.wasPressedThisFrame) Session.Audio?.Play(Session.Audio.Click, 0.6f);
             }
             if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame && Session.Mode != SessionMode.Title && !DevTools.IsOpen) Session.BackToTitle();
         }
@@ -266,6 +267,7 @@ namespace TsuriIto
             }
             GUI.Label(new Rect(top.x, top.y - 6, 230, 46), $"<b>{time}</b>", timeStyle);
             float x = top.x + 240;
+            float slot = Mathf.Min(430f, (top.width - 240f) / Mathf.Max(1, s.Players.Count));
             foreach (var p in s.Players.OrderBy(p => p.Id))
             {
                 var col = GameView.PlayerColors[Mathf.Clamp(p.Id, 0, 3)];
@@ -275,8 +277,10 @@ namespace TsuriIto
                 shownScore.TryGetValue(p.Id, out float shown);
                 scoreBump.TryGetValue(p.Id, out float bump);
                 var scoreStyle = new GUIStyle(label) { fontSize = Mathf.RoundToInt(22 + bump * 5) };
-                GUI.Label(new Rect(x + 24, top.y - 4, 270, 44), $"{mine}{p.Name}  <b>{Mathf.RoundToInt(shown)}</b>点{combo}", scoreStyle);
-                x += 290;
+                scoreStyle.wordWrap = false;
+                scoreStyle.clipping = TextClipping.Clip;
+                GUI.Label(new Rect(x + 24, top.y - 4, slot - 30, 44), $"{mine}{p.Name}  <b>{Mathf.RoundToInt(shown)}</b>点{combo}", scoreStyle);
+                x += slot;
             }
 
             // ---- 中央：カウントダウン
@@ -319,7 +323,7 @@ namespace TsuriIto
             }
 
             // ---- リザルト
-            if (s.Phase == GamePhase.Result)
+            if (s.Phase == GamePhase.Result && phaseTime > 1.8f)   // 「しゅうりょう!」を見せてから
             {
                 var ranked = s.Players.OrderByDescending(p => p.Score).ToList();
                 float h = 150 + ranked.Count * 110 + 110;
@@ -331,7 +335,7 @@ namespace TsuriIto
                 for (int i = 0; i < ranked.Count; i++)
                 {
                     var p = ranked[i];
-                    float showAt = 0.6f + (ranked.Count - 1 - i) * 0.7f;
+                    float showAt = 2.3f + (ranked.Count - 1 - i) * 0.7f;
                     float age = phaseTime - showAt;
                     if (age < 0) { GUILayout.Space(110); continue; }
                     var col = ColorUtility.ToHtmlStringRGB(GameView.PlayerColors[Mathf.Clamp(p.Id, 0, 3)] * 0.7f);
