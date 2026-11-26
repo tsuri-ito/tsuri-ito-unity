@@ -48,3 +48,12 @@
 
 - シーン編集は不要：`GameBootstrap` が起動時に全部組み立てる
 - 魚の写真を差し替えたいときは `Assets/Resources/FishPhotos/<id>.png`（tai, shimaaji, buri, okoze, maguro）を置く。無ければ手描き風の絵を生成する
+
+## 6. 動かし方
+- エディタ: どのシーンでも ▶ Play すれば `GameSession` が自動で起動する
+- ビルド: メニュー **TsuriIto > Build macOS** → `Builds/TsuriIto.app`（友人の Mac にはこの .app をコピー）
+- 対戦: 同じ Wi-Fi で、片方が「ルームを作る」、もう片方が「ルームをさがして入る」→ ホストが「ゲームスタート」
+  - 初回起動時に macOS が「受信を許可しますか」と聞いてきたら **許可**（UDP 47777）
+  - 同じ Mac で 2 つ起動してもテストできる（ループバック）
+- ドングルが無いときはマウス操作（クリック/Space で発射）
+- 自動テスト: `TsuriIto.app/Contents/MacOS/TsuriIto -autotest <保存先> [-autohost | -autojoin]`（ボットが撃ち、スクリーンショットを保存して終了）
