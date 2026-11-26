@@ -46,8 +46,8 @@
 | Game | 魚データ、シミュレーション（ホスト側）、表示（全員）、HUD |
 | Net | LAN ルーム・同期 |
 
-- シーン編集は不要：`GameBootstrap` が起動時に全部組み立てる
-- 魚の写真を差し替えたいときは `Assets/Resources/FishPhotos/<id>.png`（tai, shimaaji, buri, okoze, maguro）を置く。無ければ手描き風の絵を生成する
+- シーン編集は不要：`GameSession` が起動時に全部組み立てる
+- 魚の写真を差し替えたいときは `Assets/Resources/FishPhotos/<id>.png`（tai, shimaaji, buri, okoze, maguro。右向きの横顔、背景透過、Read/Write ON）を置く。無ければ手描き風の絵を生成する
 
 ## 6. 動かし方
 - エディタ: どのシーンでも ▶ Play すれば `GameSession` が自動で起動する
