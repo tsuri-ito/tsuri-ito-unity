@@ -19,6 +19,7 @@ namespace TsuriIto
         public LanHost Host { get; private set; }
         public LanClient Client { get; private set; }
         public GameHud Hud { get; private set; }
+        public GameAudio Audio { get; private set; }
 
         public string PlayerName = "";
 
@@ -59,6 +60,12 @@ namespace TsuriIto
             View.transform.SetParent(transform, false);
             View.Cam = Stage.Cam;
             View.EventReceived += OnGameEvent;
+            View.NetSpawned += OnNetSpawned;
+
+            Audio = gameObject.AddComponent<GameAudio>();
+            var fx = new GameObject("Fx").AddComponent<Fx>();
+            fx.transform.SetParent(transform, false);
+            fx.Cam = Stage.Cam;
 
             Aim = gameObject.AddComponent<AimInput>();
             Aim.Cam = Stage.Cam;
@@ -145,7 +152,7 @@ namespace TsuriIto
 
                 case SessionMode.Solo:
                 case SessionMode.Host:
-                    if (Aim.FireDown && !Hud.MenuOpen && !DevTools.IsOpen && Sim.Fire(0, Aim.AimDirection)) Aim.LedPulse();
+                    if (Aim.FireDown && !Hud.MenuOpen && !DevTools.IsOpen && Sim.Fire(0, Aim.AimDirection)) OnLocalFire();
                     Sim.SetAim(0, Aim.AimDirection);
                     Sim.Tick(dt);
                     Host?.Update(dt);
@@ -155,7 +162,7 @@ namespace TsuriIto
 
                 case SessionMode.Client:
                     Client.SetAim(Aim.AimDirection);
-                    if (Aim.FireDown && !Hud.MenuOpen && !DevTools.IsOpen && Client.PlayerId >= 0) { Client.Fire(); Aim.LedPulse(); }
+                    if (Aim.FireDown && !Hud.MenuOpen && !DevTools.IsOpen && Client.PlayerId >= 0) { Client.Fire(); OnLocalFire(); }
                     Client.Update(dt);
                     View.LocalPlayerId = Client.PlayerId;
                     if (Client.HasSnapshot) Show(Client.State, true);
@@ -163,11 +170,86 @@ namespace TsuriIto
                     if (!Client.HasSnapshot) attract.Tick(dt);
                     break;
             }
+            UpdateMoodAndCues();
+        }
+
+        // ---------------------------------------------------------------- 音と演出
+        int lastCountdown = -1, lastTick = -1;
+
+        /// <summary>BGM の切り替え、カウントダウンのピッ、残り 10 秒のチッ</summary>
+        void UpdateMoodAndCues()
+        {
+            var s = Mode == SessionMode.Title || (Mode == SessionMode.Client && !Client.HasSnapshot) ? null : State;
+            if (s == null) { Audio.SetMood(MusicMood.Calm); return; }
+            switch (s.Phase)
+            {
+                case GamePhase.Lobby: Audio.SetMood(MusicMood.Calm); break;
+                case GamePhase.Countdown:
+                    Audio.SetMood(MusicMood.None);
+                    int c = Mathf.CeilToInt(s.Countdown);
+                    if (c != lastCountdown && c > 0) { Audio.Play(Audio.Beep, 0.8f); }
+                    lastCountdown = c;
+                    break;
+                case GamePhase.Playing:
+                    Audio.SetMood(s.TimeLeft <= 15f ? MusicMood.Tense : MusicMood.Play);
+                    int sec = Mathf.CeilToInt(s.TimeLeft);
+                    if (s.TimeLeft <= 10f && sec != lastTick) Audio.Play(Audio.Tick, 0.9f, sec <= 3 ? 1.3f : 1f);
+                    lastTick = sec;
+                    break;
+                case GamePhase.Result: Audio.SetMood(MusicMood.None); break;
+            }
+            if (s.Phase != GamePhase.Countdown) lastCountdown = -1;
+        }
+
+        void OnLocalFire()
+        {
+            Aim.LedPulse();
+            Audio.Play(Audio.Fire, 0.9f, Random.Range(0.95f, 1.08f));
+            View.PulseLocalCrosshair(0.35f);
+        }
+
+        void OnNetSpawned(NetData n)
+        {
+            var cam = Stage.Cam.transform;
+            Fx.I?.MuzzleBubbles(cam.position + cam.rotation * new Vector3(0, -0.9f, 1.6f), (n.Pos - cam.position).normalized);
+            // 自分の網の音は撃った瞬間に鳴らしている。ほかの人の網は少し小さく、その方向から
+            if (n.Owner != LocalPlayerId && Mode != SessionMode.Title)
+                Audio.Play(Audio.Fire, 0.45f, Random.Range(0.9f, 1.0f), GameAudio.PanOf(Stage.Cam, n.Pos));
         }
 
         void OnGameEvent(GameEvent e)
         {
             Hud.OnGameEvent(e);
+            if (Mode == SessionMode.Title) return;   // タイトル画面の背景の海は静かに
+            float pan = GameAudio.PanOf(Stage.Cam, e.Pos);
+            bool mine = e.Player == LocalPlayerId;
+            switch (e.Type)
+            {
+                case GameEventType.Hit:
+                    Audio.Play(Audio.Hit, mine ? 1f : 0.6f, Random.Range(0.95f, 1.1f), pan);
+                    Stage.CamFx.Shake(mine ? 0.12f : 0.05f);
+                    break;
+                case GameEventType.Catch:
+                {
+                    var sp = FishSpecies.Get(e.Species);
+                    bool big = sp.Hp >= 3;
+                    // 大きい魚ほど低く、小さい魚ほど高く
+                    Audio.Play(Audio.Catch, mine ? 1f : 0.6f, Mathf.Lerp(1.15f, 0.85f, Mathf.InverseLerp(2f, 7f, sp.Length)), pan);
+                    int combo = State?.GetPlayer(e.Player)?.Combo ?? 0;
+                    if (mine && combo > 0) Audio.Play(Audio.Combo, 0.8f, 1f + combo * 0.12f, pan);
+                    if (big)
+                    {
+                        Audio.Play(Audio.Fanfare, 1f);
+                        Stage.CamFx.Shake(0.9f);
+                        Stage.CamFx.Punch(1f);
+                    }
+                    else Stage.CamFx.Shake(mine ? 0.25f : 0.08f);
+                    break;
+                }
+                case GameEventType.MaguroAppear: Audio.Play(Audio.Warning, 1f); Stage.CamFx.Shake(0.3f); break;
+                case GameEventType.RoundStart: Audio.Play(Audio.Whistle, 0.9f); break;
+                case GameEventType.RoundEnd: Audio.Play(Audio.Gong, 1f); Stage.CamFx.Shake(0.4f); break;
+            }
             if (e.Type == GameEventType.Catch && e.Player == LocalPlayerId) Aim.LedBlink(e.Points >= 1000 ? 5 : 2);
         }
     }
