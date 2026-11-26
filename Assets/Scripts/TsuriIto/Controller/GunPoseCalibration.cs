@@ -3,13 +3,8 @@ using UnityEngine;
 namespace TsuriIto
 {
     /// <summary>
-    /// 3 つの姿勢（正面・真上・右）を記録して、センサーの取り付け向きを計算で求めるキャリブレーション。
+    /// 画面の的（中央・上・右）を狙った姿勢から、センサーの取り付け向きを計算で求めるキャリブレーション。
     /// 軸の組み合わせ（-Y, -X, -Z など）や反転を手で探さなくても、銃口・上・右がそのまま決まる。
-    ///
-    /// 考え方（生のクォータニオン q でベクトルを回す。q の向きの約束が逆でも両方試して合うほうを選ぶ）:
-    ///   正面 → 右 は「世界の上」まわりの回転。銃の上 = 世界の上なので、その回転軸が「銃の上（本体座標）」
-    ///   正面 → 真上 は「銃の右」まわりの回転。その回転軸が「銃の右（本体座標）」
-    ///   銃口 = 上 × 右（符号は、記録した 3 姿勢に一番合う組み合わせを選ぶ）
     /// </summary>
     public class GunPoseCalibration
     {
@@ -42,50 +37,6 @@ namespace TsuriIto
         {
             Vector3 d = Vector3.ProjectOnPlane(Q(raw) * BarrelBody, Up);
             if (d.sqrMagnitude > 1e-4f) Forward = d.normalized;
-        }
-
-        /// <summary>記録した 3 姿勢から求める。回し方が小さすぎるなど失敗したら null と理由</summary>
-        public static (GunPoseCalibration calib, string error) Solve(Quaternion front, Quaternion up, Quaternion right)
-        {
-            GunPoseCalibration best = null;
-            float bestScore = float.MinValue;
-            string error = null;
-            foreach (bool conj in new[] { false, true })
-            {
-                Quaternion qf = conj ? Quaternion.Inverse(front) : front;
-                Quaternion qu = conj ? Quaternion.Inverse(up) : up;
-                Quaternion qr = conj ? Quaternion.Inverse(right) : right;
-                (Quaternion.Inverse(qf) * qr).ToAngleAxis(out float angTurn, out Vector3 upAxis);
-                (Quaternion.Inverse(qf) * qu).ToAngleAxis(out float angPitch, out Vector3 rightAxis);
-                if (Mathf.Abs(Mathf.DeltaAngle(0, angTurn)) < 40f) { error = "「右」の回し方が小さすぎます（90° くらい右に向けてください）"; continue; }
-                if (Mathf.Abs(Mathf.DeltaAngle(0, angPitch)) < 40f) { error = "「真上」の回し方が小さすぎます（銃口を天井に向けてください）"; continue; }
-                upAxis.Normalize();
-                rightAxis = Vector3.ProjectOnPlane(rightAxis, upAxis);
-                if (rightAxis.sqrMagnitude < 0.2f) { error = "「右」と「真上」の回転が同じ向きになっています。記録し直してください"; continue; }
-                rightAxis.Normalize();
-
-                for (int s = 0; s < 8; s++)
-                {
-                    Vector3 ub = upAxis * ((s & 1) == 0 ? 1 : -1);
-                    Vector3 rb = rightAxis * ((s & 2) == 0 ? 1 : -1);
-                    Vector3 bb = Vector3.Cross(ub, rb).normalized * ((s & 4) == 0 ? 1 : -1);
-                    Vector3 F = qf * bb, U = qf * ub, R = qf * rb;
-                    float score = Vector3.Dot(qu * bb, U)      // 真上: 銃口が上
-                                + Vector3.Dot(qr * bb, R)      // 右: 銃口が右
-                                + Vector3.Dot(qu * ub, -F)     // 真上: 銃の上が手前
-                                + Vector3.Dot(qr * ub, U);     // 右: 銃の上は上のまま
-                    if (score <= bestScore) continue;
-                    bestScore = score;
-                    best = new GunPoseCalibration
-                    {
-                        BarrelBody = bb, UpBody = ub, Forward = F, Up = U, Conjugate = conj,
-                        Handed = Mathf.Sign(Vector3.Dot(R, Vector3.Cross(F, U))), Quality = score / 4f,
-                    };
-                }
-            }
-            if (best == null) return (null, error ?? "計算できませんでした");
-            if (best.Quality < 0.8f) return (null, $"記録した姿勢がばらばらです（一致度 {best.Quality:0.00}）。ゆっくり正確に向けてやり直してください");
-            return (best, null);
         }
 
         /// <summary>
