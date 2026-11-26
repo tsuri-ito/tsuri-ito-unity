@@ -6,6 +6,7 @@ namespace TsuriIto
     /// <summary>
     /// WorldState を見て、魚・網・照準の GameObject を作る／動かす。ホストもゲストも同じ処理。
     /// ゲストは 20Hz のスナップショットしか来ないので、位置はなめらかに補間する。
+    /// 魚は「割りばしで吊るした段ボールの人形」として、振り子のようにゆれる。
     /// </summary>
     public class GameView : MonoBehaviour
     {
@@ -21,26 +22,43 @@ namespace TsuriIto
 
         /// <summary>イベント（捕獲など）を受け取ったとき。HUD・効果音・LED で使う</summary>
         public event System.Action<GameEvent> EventReceived;
+        /// <summary>網が新しく出たとき（だれが撃ったかに関係なく）。効果音・泡に使う</summary>
+        public event System.Action<NetData> NetSpawned;
+
+        const float FloorY = -5.55f;
 
         class FishView
         {
-            public Transform root, card;
+            public Transform root, hanger, card, shadow;
+            public Renderer[] cardRenderers;
             public Vector3 target;
             public FishData data;
-            public float hitShake, seen;
+            public float hitShake, flash, swing, swingVel, sparkleTimer;
+        }
+
+        class NetView
+        {
+            public Transform t;
+            public LineRenderer rope;
+            public Vector3 target, launch;
+            public float age, trailTimer;
         }
 
         readonly Dictionary<ushort, FishView> fish = new Dictionary<ushort, FishView>();
-        readonly Dictionary<ushort, (Transform t, Vector3 target)> nets = new Dictionary<ushort, (Transform, Vector3)>();
+        readonly Dictionary<ushort, NetView> nets = new Dictionary<ushort, NetView>();
         readonly Dictionary<byte, Transform> crosshairs = new Dictionary<byte, Transform>();
         readonly Texture2D[] netTex = new Texture2D[4];
         readonly Texture2D[] ringTex = new Texture2D[4];
+        readonly Material[] ropeMat = new Material[4];
+        Texture2D stickTex, shadowTex;
         int lastEventSeq = -1;
+        float localPulse;      // 自分の照準のぷにっと（撃った・当てた）
+        bool localHitMark;
 
         /// <summary>表示中のものを全部消す（モードを切り替えて魚の番号が振り直されるとき）</summary>
         public void Clear()
         {
-            foreach (var v in fish.Values) Destroy(v.root.gameObject);
+            foreach (var v in fish.Values) { Destroy(v.root.gameObject); Destroy(v.shadow.gameObject); }
             foreach (var v in nets.Values) Destroy(v.t.gameObject);
             foreach (var c in crosshairs.Values) Destroy(c.gameObject);
             fish.Clear(); nets.Clear(); crosshairs.Clear();
@@ -49,6 +67,15 @@ namespace TsuriIto
 
         public void Apply(WorldState s, bool interpolate)
         {
+            // ---- イベント（同じものが何回か届くので、連番で 1 回だけ処理する）
+            // 捕まった魚は WorldState から消えているので、表示を消す前に処理する
+            foreach (var e in s.Events)
+            {
+                if (lastEventSeq >= 0 && (short)(e.Seq - lastEventSeq) <= 0) continue;
+                lastEventSeq = e.Seq;
+                HandleEvent(e);
+            }
+
             // ---- 魚
             var alive = new HashSet<ushort>();
             foreach (var f in s.Fish)
@@ -59,7 +86,7 @@ namespace TsuriIto
                 v.target = f.Pos;
                 if (!interpolate) v.root.position = f.Pos;
             }
-            RemoveMissing(fish, alive, v => Destroy(v.root.gameObject));
+            RemoveMissing(fish, alive, v => { Destroy(v.root.gameObject); Destroy(v.shadow.gameObject); });
 
             // ---- 網
             alive.Clear();
@@ -68,18 +95,15 @@ namespace TsuriIto
                 alive.Add(n.Id);
                 if (!nets.TryGetValue(n.Id, out var v))
                 {
-                    var go = CardboardArt.Card("Net", NetTex(n.Owner), Vector2.one, transform, 0.3f);
-                    go.transform.position = n.Pos;
-                    v = (go.transform, n.Pos);
+                    v = CreateNet(n);
+                    nets[n.Id] = v;
+                    NetSpawned?.Invoke(n);
                 }
                 v.target = n.Pos;
+                v.age = n.Age;
                 if (!interpolate) v.t.position = n.Pos;
-                float size = Mathf.Lerp(0.5f, Balance.NetRadius * 2.2f, Mathf.Clamp01(n.Age * 4f));
-                v.t.localScale = Vector3.one * size;
-                v.t.rotation = Cam.transform.rotation * Quaternion.Euler(0, 0, n.Age * 400f);
-                nets[n.Id] = v;
             }
-            RemoveMissing(nets, alive, v => Destroy(v.t.gameObject));
+            RemoveMissing(nets, alive, v => v.t.gameObject.AddComponent<NetVanish>().rope = v.rope);
 
             // ---- 照準
             var players = new HashSet<byte>();
@@ -89,25 +113,23 @@ namespace TsuriIto
                 if (!crosshairs.TryGetValue(p.Id, out var c))
                 {
                     c = CardboardArt.Card("Crosshair" + p.Id, RingTex(p.Id), Vector2.one, transform, 0.5f).transform;
+                    var dot = CardboardArt.Card("Dot", CardboardArt.Circle(PlayerColors[p.Id % 4], Color.white, 0.35f), Vector2.one * 0.16f, c, 0.5f);
+                    dot.transform.localPosition = new Vector3(0, 0, -0.01f);
                     crosshairs[p.Id] = c;
                 }
                 bool local = p.Id == LocalPlayerId;
                 Vector3 aim = local ? LocalAim : p.Aim;
                 c.position = Cam.transform.position + aim.normalized * (local ? 6f : 6.2f);
-                c.rotation = Cam.transform.rotation;
-                c.localScale = Vector3.one * (local ? 0.42f : 0.32f);
+                float pulse = local ? 1f + localPulse * 0.5f : 1f;
+                c.rotation = Cam.transform.rotation * Quaternion.Euler(0, 0, local ? localPulse * 90f : 0f);
+                c.localScale = Vector3.one * (local ? 0.42f : 0.32f) * pulse;
             }
             foreach (var id in new List<byte>(crosshairs.Keys))
                 if (!players.Contains(id)) { Destroy(crosshairs[id].gameObject); crosshairs.Remove(id); }
-
-            // ---- イベント（同じものが何回か届くので、連番で 1 回だけ処理する）
-            foreach (var e in s.Events)
-            {
-                if (lastEventSeq >= 0 && (short)(e.Seq - lastEventSeq) <= 0) continue;
-                lastEventSeq = e.Seq;
-                HandleEvent(e);
-            }
         }
+
+        /// <summary>自分が撃った・当てたときに照準をぷにっとさせる</summary>
+        public void PulseLocalCrosshair(float amount) => localPulse = Mathf.Max(localPulse, amount);
 
         static void RemoveMissing<T>(Dictionary<ushort, T> dict, HashSet<ushort> alive, System.Action<T> destroy)
         {
@@ -119,49 +141,122 @@ namespace TsuriIto
 
         void HandleEvent(GameEvent e)
         {
+            var color = PlayerColors[Mathf.Clamp(e.Player, 0, 3)];
             if (e.Type == GameEventType.Catch && fish.TryGetValue(e.FishId, out var v))
             {
-                // 表示中の魚を、網に絡まって落ちる演出に渡す（WorldState からは消えている）
+                // 表示中の魚を、網に絡まって落ちる演出に渡す
+                var sp = FishSpecies.Get(v.data.Species);
+                Fx.I?.CatchBurst(v.root.position, color, sp.Hp >= 3);
+                Destroy(v.shadow.gameObject);
                 var anim = v.root.gameObject.AddComponent<CaughtFishAnim>();
-                anim.Begin(NetTex(e.Player), Cam);
+                anim.Begin(NetTex(e.Player), v.data.Dir);
                 fish.Remove(e.FishId);
+                if (e.Player == LocalPlayerId) PulseLocalCrosshair(1f);
             }
-            else if (e.Type == GameEventType.Hit && fish.TryGetValue(e.FishId, out var h)) h.hitShake = 0.4f;
+            else if (e.Type == GameEventType.Hit && fish.TryGetValue(e.FishId, out var h))
+            {
+                h.hitShake = 0.45f;
+                h.flash = 1f;
+                h.swingVel += 260f * (Random.value < 0.5f ? -1 : 1);   // 叩かれて振り子が大きくゆれる
+                Fx.I?.HitBurst(h.root.position, color);
+                if (e.Player == LocalPlayerId) PulseLocalCrosshair(0.7f);
+            }
             EventReceived?.Invoke(e);
         }
 
         void Update()
         {
-            float k = 1f - Mathf.Exp(-14f * Time.deltaTime);
+            float dt = Time.deltaTime;
+            float k = 1f - Mathf.Exp(-14f * dt);
+            localPulse = Mathf.MoveTowards(localPulse, 0, dt * 3f);
+
             foreach (var v in fish.Values)
             {
                 var sp = FishSpecies.Get(v.data.Species);
-                // 補間（ホストは毎フレーム最新なので k はほぼ追従）
                 v.root.position = Vector3.Lerp(v.root.position, v.target + Vector3.right * v.data.Dir * sp.Speed * 0.03f, k);
-                // 段ボールの板がゆらゆら泳ぐ：向き（裏返し）＋ 首振り ＋ 当たったときのぶるぶる
-                float t = Time.time * (2.5f + sp.Speed * 0.5f) + v.data.Id;
-                float shake = v.hitShake > 0 ? Mathf.Sin(Time.time * 60f) * 12f * v.hitShake : 0f;
-                v.hitShake = Mathf.Max(0, v.hitShake - Time.deltaTime);
-                v.card.localRotation = Quaternion.Euler(0, Mathf.Sin(t) * 14f, Mathf.Sin(t * 0.5f) * 3f + shake);
-                v.card.localScale = new Vector3(v.data.Dir, 1, 1);
-                // 弱っている（HP が減った）魚は少し傾ける
-                if (v.data.Hp < sp.Hp) v.card.localRotation *= Quaternion.Euler(0, 0, -8f * (sp.Hp - v.data.Hp) * v.data.Dir);
+
+                // 吊るした人形の振り子：進む向きと反対へ少し傾き、ばねで戻る
+                float rest = -v.data.Dir * Mathf.Min(10f, sp.Speed * 1.6f) + Mathf.Sin(Time.time * 1.3f + v.data.Id) * 3f;
+                v.swingVel += ((rest - v.swing) * 18f - v.swingVel * 3.2f) * dt;
+                v.swing += v.swingVel * dt;
+                v.hanger.localRotation = Quaternion.Euler(0, 0, v.swing);
+
+                // 段ボールの板がぱたぱた泳ぐ：首振り＋しっぽ側の伸び縮み＋当たったときのぶるぶる
+                float t = Time.time * (2.5f + sp.Speed * 0.6f) + v.data.Id;
+                float shake = v.hitShake > 0 ? Mathf.Sin(Time.time * 60f) * 14f * v.hitShake : 0f;
+                v.hitShake = Mathf.Max(0, v.hitShake - dt);
+                var rot = Quaternion.Euler(0, Mathf.Sin(t) * 16f, Mathf.Sin(t * 0.5f) * 3f + shake);
+                if (v.data.Hp < sp.Hp) rot *= Quaternion.Euler(0, 0, -10f * (sp.Hp - v.data.Hp) * v.data.Dir);   // 弱った魚は傾く
+                v.card.localRotation = rot;
+                v.card.localScale = new Vector3(v.data.Dir * (1f + Mathf.Sin(t * 2f) * 0.035f), 1f - Mathf.Sin(t * 2f) * 0.02f, 1);
+
+                // 当たった瞬間に白く光る
+                if (v.flash > 0)
+                {
+                    v.flash = Mathf.Max(0, v.flash - dt * 5f);
+                    var c = Color.Lerp(Color.white, new Color(2.2f, 2.2f, 2.2f), v.flash);
+                    foreach (var r in v.cardRenderers) r.material.color = c;
+                }
+
+                // 砂に落ちる影（高さで濃さと大きさが変わる）
+                float height = v.root.position.y - FloorY;
+                v.shadow.position = new Vector3(v.root.position.x, FloorY + 0.02f, v.root.position.z);
+                float shadowScale = sp.Length * Mathf.Lerp(1f, 0.6f, height / 10f);
+                v.shadow.localScale = new Vector3(shadowScale, shadowScale * 0.35f, 1);
+
+                // 珍しい魚はキラキラ
+                if (sp.Hp >= 3 && (v.sparkleTimer -= dt) <= 0) { v.sparkleTimer = 0.08f; Fx.I?.Sparkle(v.root.position, sp.Length * 0.45f); }
             }
-            foreach (var n in nets.Values) n.t.position = Vector3.Lerp(n.t.position, n.target, k);
+
+            foreach (var n in nets.Values)
+            {
+                n.t.position = Vector3.Lerp(n.t.position, n.target, k);
+                float open = Mathf.Clamp01(n.age * 4f);
+                float size = Mathf.Lerp(0.4f, Balance.NetRadius * 2.2f, 1f - (1f - open) * (1f - open)) * (1f + Mathf.Sin(n.age * 30f) * 0.04f * open);
+                n.t.localScale = Vector3.one * size;
+                n.t.rotation = Cam.transform.rotation * Quaternion.Euler(0, 0, n.age * 420f);
+                UpdateRope(n.rope, n.launch, n.t.position, n.age);
+                if ((n.trailTimer -= dt) <= 0) { n.trailTimer = 0.035f; Fx.I?.Trail(n.t.position); }
+            }
         }
 
+        /// <summary>網のロープ：撃った位置から網まで、少したるませて描く</summary>
+        static void UpdateRope(LineRenderer rope, Vector3 from, Vector3 to, float age)
+        {
+            const int N = 10;
+            float sag = Mathf.Min(1.2f, (to - from).magnitude * 0.06f);
+            for (int i = 0; i < N; i++)
+            {
+                float u = i / (N - 1f);
+                var p = Vector3.Lerp(from, to, u) + Vector3.down * sag * 4f * u * (1 - u);
+                p += Vector3.right * Mathf.Sin(u * 8f - age * 25f) * 0.08f * u * (1 - u) * 4f;   // ロープのうねり
+                rope.SetPosition(i, p);
+            }
+        }
+
+        // ---------------------------------------------------------------- 作る
         FishView CreateFish(FishData f)
         {
             var sp = FishSpecies.Get(f.Species);
             var tex = CardboardArt.FishTextures(sp);
+            float h = sp.Length * tex[0].height / tex[0].width;
+            const float stickLen = 14f;
+            float top = h * 0.35f + stickLen;   // 割りばしの上端（ここを支点にゆれる）
+
             var root = new GameObject($"Fish_{sp.Key}_{f.Id}").transform;
             root.SetParent(transform, false);
             root.position = f.Pos;
+            var hanger = new GameObject("Hanger").transform;
+            hanger.SetParent(root, false);
+            hanger.localPosition = new Vector3(0, top, 0);
+            var body = new GameObject("Body").transform;
+            body.SetParent(hanger, false);
+            body.localPosition = new Vector3(0, -top, 0);
+
             var card = new GameObject("Card").transform;
-            card.SetParent(root, false);
-            float h = sp.Length * tex[0].height / tex[0].width;
+            card.SetParent(body, false);
             var size = new Vector2(sp.Length, h);
-            CardboardArt.Card("Front", tex[0], size, card);
+            var renderers = new List<Renderer> { CardboardArt.Card("Front", tex[0], size, card).GetComponent<Renderer>() };
             // 段ボールの厚み：少し後ろにずらした茶色い板を 2 枚
             for (int i = 1; i <= 2; i++)
             {
@@ -169,12 +264,49 @@ namespace TsuriIto
                 b.transform.localPosition = new Vector3(0.012f * i, -0.012f * i, 0.03f * i);
             }
             // 上から吊るしている割りばし
-            var stickTex = new Texture2D(2, 2);
-            stickTex.SetPixels(new[] { CardboardArt.CardboardDark, CardboardArt.Cardboard, CardboardArt.CardboardDark, CardboardArt.Cardboard });
-            stickTex.Apply();
-            var stick = CardboardArt.Card("Stick", stickTex, new Vector2(0.07f, 14f), root, 0f);
-            stick.transform.localPosition = new Vector3(0, h * 0.35f + 7f, 0.05f);
-            return new FishView { root = root, card = card, target = f.Pos, data = f };
+            if (stickTex == null)
+            {
+                stickTex = new Texture2D(2, 2);
+                stickTex.SetPixels(new[] { CardboardArt.CardboardDark, CardboardArt.Cardboard, CardboardArt.CardboardDark, CardboardArt.Cardboard });
+                stickTex.Apply();
+            }
+            var stick = CardboardArt.Card("Stick", stickTex, new Vector2(0.07f, stickLen), body, 0f);
+            stick.transform.localPosition = new Vector3(0, h * 0.35f + stickLen * 0.5f, 0.05f);
+
+            // 影
+            shadowTex ??= CardboardArt.Circle(new Color(0.05f, 0.1f, 0.2f, 0.5f), new Color(0.05f, 0.1f, 0.2f, 0.5f), 0f);
+            var shadow = CardboardArt.Card("Shadow", shadowTex, Vector2.one, transform, 0.4f).transform;
+            shadow.rotation = Quaternion.Euler(90, 0, 0);
+            var sm = shadow.GetComponent<Renderer>().material;
+            sm.color = new Color(1, 1, 1, 0.35f);
+
+            return new FishView
+            {
+                root = root, hanger = hanger, card = card, shadow = shadow, cardRenderers = renderers.ToArray(),
+                target = f.Pos, data = f, swing = -f.Dir * 8f,
+            };
+        }
+
+        NetView CreateNet(NetData n)
+        {
+            var go = CardboardArt.Card("Net", NetTex(n.Owner), Vector2.one, transform, 0.3f);
+            go.transform.position = n.Pos;
+            var rope = go.AddComponent<LineRenderer>();
+            rope.positionCount = 10;
+            rope.widthMultiplier = 0.035f;
+            rope.numCapVertices = 2;
+            int o = Mathf.Clamp(n.Owner, 0, 3);
+            if (ropeMat[o] == null)
+            {
+                var t = new Texture2D(1, 1); t.SetPixel(0, 0, Color.white); t.Apply();
+                ropeMat[o] = CardboardArt.NewMaterial(t, 0f);
+                ropeMat[o].color = Color.Lerp(PlayerColors[o], new Color(0.9f, 0.8f, 0.6f), 0.5f);
+            }
+            rope.sharedMaterial = ropeMat[o];
+            rope.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            // ロープの根元：画面の下（銃口のあたり）。自分以外はその人の照準側に少しずらす
+            var launch = Cam.transform.position + Cam.transform.rotation * new Vector3(n.Owner == LocalPlayerId ? 0f : (o % 2 == 0 ? -1.2f : 1.2f), -1.1f, 1.2f);
+            return new NetView { t = go.transform, rope = rope, target = n.Pos, launch = launch };
         }
 
         Texture2D NetTex(int owner)
@@ -190,23 +322,45 @@ namespace TsuriIto
         }
     }
 
+    /// <summary>外れた網：しぼんで消える（ロープもいっしょに）</summary>
+    public class NetVanish : MonoBehaviour
+    {
+        public LineRenderer rope;
+        float t;
+        Vector3 s0;
+        void Start() => s0 = transform.localScale;
+        void Update()
+        {
+            t += Time.deltaTime * 5f;
+            transform.localScale = s0 * Mathf.Max(0, 1f - t);
+            if (rope != null) rope.widthMultiplier = 0.035f * Mathf.Max(0, 1f - t);
+            if (t >= 1f) Destroy(gameObject);
+        }
+    }
+
     /// <summary>捕まった魚：網に絡まってクルクル回りながら下へ落ち、フェードアウトする</summary>
     public class CaughtFishAnim : MonoBehaviour
     {
+        const float Duration = 1.7f;
         float t;
         Vector3 vel;
         float spin;
         Renderer[] renderers;
-        Transform net;
+        Transform net, body;
 
-        public void Begin(Texture2D netTex, Camera cam)
+        public void Begin(Texture2D netTex, int dir)
         {
-            var stick = transform.Find("Stick");
-            if (stick != null) Destroy(stick.gameObject);   // 吊るしていたひもが切れる
-            net = CardboardArt.Card("TangledNet", netTex, Vector2.one * 2.2f, transform, 0.3f).transform;
+            // 吊るしていた割りばしが外れる（振り子の支点から切り離して、魚の位置で回す）
+            foreach (var tr in GetComponentsInChildren<Transform>()) if (tr.name == "Stick") Destroy(tr.gameObject);
+            body = transform.Find("Hanger/Body");
+            if (body != null) { body.SetParent(transform, true); body.localPosition = Vector3.zero; body.localRotation = Quaternion.identity; }
+            var hanger = transform.Find("Hanger");
+            if (hanger != null) Destroy(hanger.gameObject);
+
+            net = CardboardArt.Card("TangledNet", netTex, Vector2.one * 2.3f, transform, 0.3f).transform;
             net.localPosition = new Vector3(0, 0, -0.08f);
-            vel = new Vector3(Random.Range(-1f, 1f), 3.5f, 0);
-            spin = Random.Range(300f, 480f) * (Random.value < 0.5f ? -1 : 1);
+            vel = new Vector3(dir * 1.5f + Random.Range(-0.8f, 0.8f), 4.5f, 0);   // いったん跳ね上がってから落ちる
+            spin = Random.Range(360f, 540f) * (Random.value < 0.5f ? -1 : 1);
             renderers = GetComponentsInChildren<Renderer>();
             foreach (var r in renderers) r.material = r.material;   // 個別にフェードさせるため複製
         }
@@ -214,14 +368,16 @@ namespace TsuriIto
         void Update()
         {
             t += Time.deltaTime;
-            vel += Vector3.down * 9f * Time.deltaTime;
+            vel += Vector3.down * 10f * Time.deltaTime;
             transform.position += vel * Time.deltaTime;
             transform.Rotate(0, 0, spin * Time.deltaTime, Space.Self);
-            float shrink = Mathf.Lerp(1f, 0.6f, t / 1.6f);
-            transform.localScale = Vector3.one * shrink;
-            float a = Mathf.Clamp01(1.6f - t);
-            foreach (var r in renderers) { var c = r.material.color; c.a = a; r.material.color = c; }
-            if (t > 1.6f) Destroy(gameObject);
+            // 最初にぎゅっと縮んで（網が締まる）、あとは小さくなりながら落ちる
+            float squeeze = t < 0.15f ? 1f - Mathf.Sin(t / 0.15f * Mathf.PI) * 0.15f : 1f;
+            transform.localScale = Vector3.one * Mathf.Lerp(1f, 0.55f, t / Duration) * squeeze;
+            if (net != null) net.localRotation = Quaternion.Euler(0, 0, -t * 200f);
+            float a = Mathf.Clamp01((Duration - t) / 0.6f);
+            foreach (var r in renderers) { if (r == null) continue; var c = r.material.color; c.a = a; r.material.color = c; }
+            if (t > Duration) Destroy(gameObject);
         }
     }
 }
