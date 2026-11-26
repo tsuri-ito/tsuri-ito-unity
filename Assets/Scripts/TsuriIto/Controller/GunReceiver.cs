@@ -322,6 +322,7 @@ namespace GunController
                 if (files.Length > 0) return files[0];
             }
             catch { }
+            if (IsMac) return null;                  // macOS で usbmodem が無い = ドングル未接続（/dev/tty.* の別デバイスを開かない）
             var names = SerialPort.GetPortNames();   // Windows 用
             return names.Length > 0 ? names[names.Length - 1] : null;
         }
