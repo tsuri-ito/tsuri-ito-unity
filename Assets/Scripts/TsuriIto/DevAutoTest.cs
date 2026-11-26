@@ -11,6 +11,7 @@ namespace TsuriIto
     ///   -devtools             : 起動時にデベロッパーツールを開く
     ///   -autoreconnect        : 数秒ごとにドングルへ再接続する（固まらないかの確認）
     ///   -wizard               : 9 秒後にキャリブレーション画面を開く（画面の確認用）
+    ///   -shortround           : 1 ラウンドを 10 秒にする（リザルト画面の確認用）
     /// </summary>
     public class DevAutoTest : MonoBehaviour
     {
@@ -33,6 +34,7 @@ namespace TsuriIto
             d.join = args.Contains("-autojoin");
             d.reconnect = args.Contains("-autoreconnect");
             d.wizard = args.Contains("-wizard");
+            if (args.Contains("-shortround")) Balance.RoundSeconds = 10f;
             if (args.Contains("-devtools")) DevTools.Toggle();
         }
 
