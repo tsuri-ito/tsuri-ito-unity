@@ -9,6 +9,7 @@ namespace TsuriIto
     ///   -autotest &lt;dir&gt;   : ひとりプレイを始め、自動で魚を狙って撃ち、数秒ごとに dir へスクリーンショットを保存して終了
     ///   -autohost / -autojoin : 通信のテスト（ホストを作る / 見つけたルームに入る）。-autotest と組み合わせる
     ///   -devtools             : 起動時にデベロッパーツールを開く
+    ///   -autoreconnect        : 数秒ごとにドングルへ再接続する（固まらないかの確認）
     /// </summary>
     public class DevAutoTest : MonoBehaviour
     {
@@ -16,7 +17,7 @@ namespace TsuriIto
         string dir;
         float t;
         int shot;
-        bool host, join;
+        bool host, join, reconnect;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
@@ -29,6 +30,7 @@ namespace TsuriIto
             d.dir = args[i + 1];
             d.host = args.Contains("-autohost");
             d.join = args.Contains("-autojoin");
+            d.reconnect = args.Contains("-autoreconnect");
             if (args.Contains("-devtools")) DevTools.Toggle();
         }
 
@@ -40,6 +42,12 @@ namespace TsuriIto
             bool At(float s) => prev < s && t >= s;
 
             if (At(2f)) Capture("title");
+            if (reconnect && (At(5f) || At(8f) || At(11f) || At(14f)))
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                session.Aim.Receiver.Reconnect();
+                Debug.Log($"AutoTest reconnect took {sw.ElapsedMilliseconds} ms -> {session.Aim.Receiver.Status}");
+            }
             if (At(2.5f))
             {
                 session.PlayerName = host ? "HostBot" : join ? "GuestBot" : "SoloBot";
