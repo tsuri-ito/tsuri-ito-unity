@@ -129,6 +129,24 @@ namespace TsuriIto
         public void StartPicking() { Picking = true; GunId = -1; }
         public void CancelPicking() => Picking = false;
 
+        /// <summary>画面のボタンで銃を選ぶ（引き金が壊れていても選べる）。選んだ銃を覚える</summary>
+        public void PickByClick(int id)
+        {
+            if (id < 0 || id >= GunReceiver.MaxGuns || !Receiver.IsConnected(id) || id == PartnerGunId) return;
+            Bind(id, true);
+        }
+
+        /// <summary>この手に選べる銃（見えていて、もう片方の手に使っていないもの）の番号</summary>
+        public System.Collections.Generic.List<int> PickableGunIds()
+        {
+            var list = new System.Collections.Generic.List<int>();
+            for (int i = 0; i < GunReceiver.MaxGuns; i++) if (Receiver.IsConnected(i) && i != PartnerGunId) list.Add(i);
+            return list;
+        }
+
+        /// <summary>覚えている銃が見えず、ほかの銃だけが見えている（覚えた銃の選び直しが必要）</summary>
+        public bool BoundGunMissing => GunId < 0 && !string.IsNullOrEmpty(BoundMac) && !Receiver.IsFake && FreeGunCount > 0;
+
         /// <summary>見えている銃の数（他の人の銃も含む）</summary>
         public int VisibleGunCount
         {

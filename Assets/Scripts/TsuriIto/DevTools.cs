@@ -216,6 +216,20 @@ namespace TsuriIto
                     if (!string.IsNullOrEmpty(aim.BoundMac) && GUILayout.Button("忘れる", btn, GUILayout.Width(90))) aim.ForgetGun();
                 }
                 GUILayout.EndHorizontal();
+                // 引き金が反応しない銃でも選べるよう、見えている銃をボタンで並べる
+                var ids = aim.PickableGunIds();
+                if (ids.Count > 0 && (aim.Picking || !aim.UsingGun || ids.Count > 1))
+                {
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label("クリックで選ぶ:", text, GUILayout.Width(120));
+                    foreach (int id in ids)
+                    {
+                        string name = rx.GetGun(id).BoardName;
+                        bool isMine = aim.UsingGun && aim.GunId == id;
+                        if (GUILayout.Button(isMine ? $"{name}（使用中）" : $"{name} を使う", btn, GUILayout.Width(190)) && !isMine) aim.PickByClick(id);
+                    }
+                    GUILayout.EndHorizontal();
+                }
             }
 
             // ---- キャリブレーション
