@@ -15,6 +15,13 @@ namespace TsuriIto
         public OceanStage Stage { get; private set; }
         public GameView View { get; private set; }
         public AimInput Aim { get; private set; }
+        /// <summary>二丁拳銃の左手の銃</summary>
+        public AimInput Aim2 { get; private set; }
+        /// <summary>二丁拳銃で遊んでいるか（ひとりで遊ぶときだけ）</summary>
+        public bool Dual { get; private set; }
+        /// <summary>デベロッパーツールで調整する銃（右手 / 左手）</summary>
+        public AimInput DevAim => DevTargetsSecond ? Aim2 : Aim;
+        public bool DevTargetsSecond;
         public GameSimulation Sim { get; private set; }
         public LanHost Host { get; private set; }
         public LanClient Client { get; private set; }
@@ -69,7 +76,11 @@ namespace TsuriIto
 
             Aim = gameObject.AddComponent<AimInput>();
             Aim.Cam = Stage.Cam;
-            Aim.GunBound += name => Hud?.Toast($"マグロ銃 {name} を使います");
+            Aim.GunBound += name => Hud?.Toast($"マグロ銃 {name} を{(Dual ? "右手で" : "")}使います");
+            Aim2 = gameObject.AddComponent<AimInput>();
+            Aim2.MakeSecondGun(Aim);
+            Aim2.Cam = Stage.Cam;
+            Aim2.GunBound += name => Hud?.Toast($"マグロ銃 {name} を左手で使います");
             Hud = gameObject.AddComponent<GameHud>();
             Hud.Session = this;
             gameObject.AddComponent<DevTools>().Session = this;
@@ -79,10 +90,14 @@ namespace TsuriIto
         }
 
         // ---------------------------------------------------------------- モード切り替え
-        public void StartSolo()
+        public void StartSolo() => StartSolo(false);
+
+        /// <summary>ひとりで遊ぶ。dual = 二丁拳銃（右手と左手の 2 丁で撃つ。得点はひとりぶん）</summary>
+        public void StartSolo(bool dual)
         {
             Cleanup();
             Mode = SessionMode.Solo;
+            Dual = dual;
             Sim = NewSim();
             Sim.AddPlayer(0, PlayerName);
             Sim.StartRound();
@@ -130,6 +145,7 @@ namespace TsuriIto
             Host?.Dispose(); Host = null;
             Client?.Dispose(); Client = null;
             Sim = null;
+            Dual = false;
             showing = null;
             PlayerPrefs.SetString("playerName", PlayerName);
         }
@@ -142,6 +158,7 @@ namespace TsuriIto
         {
             float dt = Time.deltaTime;
             View.LocalAim = Aim.AimDirection;
+            View.LocalAim2 = Dual && Mode == SessionMode.Solo ? Aim2.AimDirection : (Vector3?)null;
 
             switch (Mode)
             {
@@ -154,6 +171,7 @@ namespace TsuriIto
                 case SessionMode.Solo:
                 case SessionMode.Host:
                     if (Aim.FireDown && !Hud.MenuOpen && !DevTools.IsOpen && Sim.Fire(0, Aim.AimDirection)) OnLocalFire();
+                    if (Dual && Aim2.FireDown && !Hud.MenuOpen && !DevTools.IsOpen && Sim.Fire(0, Aim2.AimDirection, 1)) OnLocalFire2();
                     Sim.SetAim(0, Aim.AimDirection);
                     Sim.Tick(dt);
                     Host?.Update(dt);
@@ -209,6 +227,13 @@ namespace TsuriIto
             View.PulseLocalCrosshair(0.35f);
         }
 
+        void OnLocalFire2()
+        {
+            Aim2.LedPulse();
+            Audio.Play(Audio.Fire, 0.9f, Random.Range(1.05f, 1.15f), -0.3f);
+            View.PulseLocalCrosshair2(0.35f);
+        }
+
         void OnNetSpawned(NetData n)
         {
             var cam = Stage.Cam.transform;
@@ -251,7 +276,11 @@ namespace TsuriIto
                 case GameEventType.RoundStart: Audio.Play(Audio.Whistle, 0.9f); break;
                 case GameEventType.RoundEnd: Audio.Play(Audio.Gong, 1f); Stage.CamFx.Shake(0.4f); break;
             }
-            if (e.Type == GameEventType.Catch && e.Player == LocalPlayerId) Aim.LedBlink(e.Points >= 1000 ? 5 : 2);
+            if (e.Type == GameEventType.Catch && e.Player == LocalPlayerId)
+            {
+                Aim.LedBlink(e.Points >= 1000 ? 5 : 2);
+                if (Dual) Aim2.LedBlink(e.Points >= 1000 ? 5 : 2);
+            }
         }
     }
 }

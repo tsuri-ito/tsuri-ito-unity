@@ -12,6 +12,8 @@ namespace TsuriIto
     ///   -autoreconnect        : 数秒ごとにドングルへ再接続する（固まらないかの確認）
     ///   -wizard               : 9 秒後にキャリブレーション画面を開く（画面の確認用）
     ///   -shortround           : 1 ラウンドを 10 秒にする（リザルト画面の確認用）
+    ///   -nogun                : ドングルを開かない（エディタがドングルを使っている間に試す用）
+    ///   -dual                 : ひとりで遊ぶを二丁拳銃で始める（左手でも撃つ）
     /// </summary>
     public class DevAutoTest : MonoBehaviour
     {
@@ -58,7 +60,7 @@ namespace TsuriIto
                 session.PlayerName = host ? "HostBot" : join ? "GuestBot" : "SoloBot";
                 if (host) session.CreateRoom();
                 else if (join) session.SearchRooms();
-                else session.StartSolo();
+                else session.StartSolo(System.Environment.GetCommandLineArgs().Contains("-dual"));
             }
             if (join && session.Client != null && session.Client.Joined == null && session.Client.Rooms.Count > 0)
                 session.JoinRoom(session.Client.Rooms[0], session.Client.Rooms[0].Code);
@@ -75,6 +77,11 @@ namespace TsuriIto
                 var dir = (lead - cam).normalized;
                 if (session.Mode == SessionMode.Client) { session.Client.SetAim(dir); session.Client.Fire(); }
                 else if (session.Sim != null) { session.Sim.SetAim(0, dir); session.Sim.Fire(0, dir); }
+                if (session.Dual && session.Sim != null && s.Fish.Count > 1)
+                {
+                    var g = s.Fish.OrderBy(x => Mathf.Abs(x.Pos.x)).Skip(1).First();
+                    session.Sim.Fire(0, (g.Pos - cam).normalized, 1);
+                }
             }
 
             for (int k = 1; k <= 6; k++) if (At(4f + k * 2.5f)) Capture("play" + k);

@@ -202,6 +202,8 @@ namespace GunController
             if (running || IsFake) return;
             if (useFakeData) { StartFake("Fake data (useFakeData = ON)"); return; }
 
+            // 自動テスト（-nogun）：ほかのアプリが使っているドングルを開かない
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-nogun") >= 0) { StartFake("-nogun -> fake data"); return; }
             string name = string.IsNullOrEmpty(portName) ? FindPort() : NormalizePortName(portName);
             if (name == null) { StartFake("Dongle not found -> fake data"); return; }
             try

@@ -87,36 +87,37 @@ namespace TsuriIto
         }
 
         // ---------------------------------------------------------------- 保存
-        const string Pref = "gunPose.";
+        // slot = "" が 1 丁目（右手）、".2" が二丁拳銃の 2 丁目（左手）。銃ごとに別々に覚える
+        static string K(string slot, string k) => "gunPose." + slot + k;
 
-        public void Save()
+        public void Save(string slot = "")
         {
-            Put("barrel", BarrelBody); Put("upBody", UpBody); Put("forward", Forward); Put("up", Up);
-            PlayerPrefs.SetFloat(Pref + "handed", Handed);
-            PlayerPrefs.SetInt(Pref + "conj", Conjugate ? 1 : 0);
-            PlayerPrefs.SetFloat(Pref + "quality", Quality);
+            Put(slot, "barrel", BarrelBody); Put(slot, "upBody", UpBody); Put(slot, "forward", Forward); Put(slot, "up", Up);
+            PlayerPrefs.SetFloat(K(slot, "handed"), Handed);
+            PlayerPrefs.SetInt(K(slot, "conj"), Conjugate ? 1 : 0);
+            PlayerPrefs.SetFloat(K(slot, "quality"), Quality);
             PlayerPrefs.Save();
         }
 
-        public static GunPoseCalibration Load()
+        public static GunPoseCalibration Load(string slot = "")
         {
-            if (!PlayerPrefs.HasKey(Pref + "handed")) return null;
+            if (!PlayerPrefs.HasKey(K(slot, "handed"))) return null;
             return new GunPoseCalibration
             {
-                BarrelBody = Get("barrel"), UpBody = Get("upBody"), Forward = Get("forward"), Up = Get("up"),
-                Handed = PlayerPrefs.GetFloat(Pref + "handed"), Conjugate = PlayerPrefs.GetInt(Pref + "conj") != 0,
-                Quality = PlayerPrefs.GetFloat(Pref + "quality"),
+                BarrelBody = Get(slot, "barrel"), UpBody = Get(slot, "upBody"), Forward = Get(slot, "forward"), Up = Get(slot, "up"),
+                Handed = PlayerPrefs.GetFloat(K(slot, "handed")), Conjugate = PlayerPrefs.GetInt(K(slot, "conj")) != 0,
+                Quality = PlayerPrefs.GetFloat(K(slot, "quality")),
             };
         }
 
-        public static void Delete()
+        public static void Delete(string slot = "")
         {
             foreach (var k in new[] { "barrel", "upBody", "forward", "up" })
-                foreach (var c in "xyz") PlayerPrefs.DeleteKey(Pref + k + c);
-            PlayerPrefs.DeleteKey(Pref + "handed"); PlayerPrefs.DeleteKey(Pref + "conj"); PlayerPrefs.DeleteKey(Pref + "quality");
+                foreach (var c in "xyz") PlayerPrefs.DeleteKey(K(slot, k + c));
+            PlayerPrefs.DeleteKey(K(slot, "handed")); PlayerPrefs.DeleteKey(K(slot, "conj")); PlayerPrefs.DeleteKey(K(slot, "quality"));
         }
 
-        static void Put(string k, Vector3 v) { PlayerPrefs.SetFloat(Pref + k + "x", v.x); PlayerPrefs.SetFloat(Pref + k + "y", v.y); PlayerPrefs.SetFloat(Pref + k + "z", v.z); }
-        static Vector3 Get(string k) => new Vector3(PlayerPrefs.GetFloat(Pref + k + "x"), PlayerPrefs.GetFloat(Pref + k + "y"), PlayerPrefs.GetFloat(Pref + k + "z"));
+        static void Put(string slot, string k, Vector3 v) { PlayerPrefs.SetFloat(K(slot, k + "x"), v.x); PlayerPrefs.SetFloat(K(slot, k + "y"), v.y); PlayerPrefs.SetFloat(K(slot, k + "z"), v.z); }
+        static Vector3 Get(string slot, string k) => new Vector3(PlayerPrefs.GetFloat(K(slot, k + "x")), PlayerPrefs.GetFloat(K(slot, k + "y")), PlayerPrefs.GetFloat(K(slot, k + "z")));
     }
 }

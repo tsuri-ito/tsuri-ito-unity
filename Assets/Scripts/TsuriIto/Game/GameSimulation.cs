@@ -41,12 +41,13 @@ namespace TsuriIto
         public void BackToLobby() { State.Phase = GamePhase.Lobby; }
 
         /// <summary>網を撃つ。クールダウン中なら false</summary>
-        public bool Fire(byte playerId, Vector3 dir)
+        /// <param name="hand">0 = ふつう / 右手、1 = 二丁拳銃の左手（クールダウンは手ごと）</param>
+        public bool Fire(byte playerId, Vector3 dir, int hand = 0)
         {
             var p = State.GetPlayer(playerId);
-            if (p == null || time - p.LastFireTime < Balance.FireCooldown) return false;
+            if (p == null || time - (hand == 0 ? p.LastFireTime : p.LastFireTime2) < Balance.FireCooldown) return false;
             if (State.Phase == GamePhase.Countdown || State.Phase == GamePhase.Result) return false;
-            p.LastFireTime = time;
+            if (hand == 0) p.LastFireTime = time; else p.LastFireTime2 = time;
             dir = dir.sqrMagnitude > 0 ? dir.normalized : Vector3.forward;
             State.Nets.Add(new NetData { Id = nextNetId++, Owner = playerId, Pos = Origin + dir * 1.2f, Vel = dir * Balance.NetSpeed });
             return true;

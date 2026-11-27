@@ -38,7 +38,7 @@ namespace TsuriIto
         public byte Combo;
         public Vector3 Aim = Vector3.forward;
         // ホストだけが使う
-        public float LastCatchTime = -99f, LastFireTime = -99f, LastSeen;
+        public float LastCatchTime = -99f, LastFireTime = -99f, LastFireTime2 = -99f, LastSeen;   // LastFireTime2 = 二丁拳銃の左手
     }
 
     public class GameEvent

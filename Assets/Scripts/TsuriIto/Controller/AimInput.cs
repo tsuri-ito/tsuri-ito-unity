@@ -47,7 +47,7 @@ namespace TsuriIto
         public void SetPoseCalibration(GunPoseCalibration c)
         {
             PoseCalib = c;
-            if (c != null) { c.Save(); Recenter(); } else GunPoseCalibration.Delete();
+            if (c != null) { c.Save(SlotKey); Recenter(); } else GunPoseCalibration.Delete(SlotKey);
         }
 
         /// <summary>トリガーを押したとき（デベロッパーツールのキャリブレーションで使う）</summary>
@@ -83,21 +83,42 @@ namespace TsuriIto
         bool holdDone;
         bool triggerHeld;
 
+        // ---------------------------------------------------------------- 二丁拳銃
+        /// <summary>0 = 1 丁目（右手・ふだん使う銃）、1 = 二丁拳銃の 2 丁目（左手）</summary>
+        public int Slot { get; private set; }
+        /// <summary>もう片方の手の銃（二丁拳銃のとき）。同じ銃を両手に割り当てないために見る</summary>
+        public AimInput Partner { get; private set; }
+        string SlotKey => Slot == 0 ? "" : ".2";
+        public string HandName => Slot == 0 ? "右手" : "左手";
+
         void Awake()
         {
-            Receiver = gameObject.AddComponent<GunReceiver>();
+            // 2 丁目も同じドングル（GunReceiver）を使う
+            Receiver = GetComponent<GunReceiver>();
+            if (Receiver == null) Receiver = gameObject.AddComponent<GunReceiver>();
             LoadCalibration();
-            PoseCalib = GunPoseCalibration.Load();
+            PoseCalib = GunPoseCalibration.Load(SlotKey);
             Receiver.ButtonEvent += OnButton;
             BoundMac = PlayerPrefs.GetString(BindPref, "");
             Receiver.GunDisconnected += id => { if (id == GunId) GunId = -1; };
         }
 
+        /// <summary>この AimInput を二丁拳銃の 2 丁目にする（AddComponent の直後に呼ぶ）</summary>
+        public void MakeSecondGun(AimInput first)
+        {
+            Slot = 1; Partner = first; first.Partner = this;
+            PoseCalib = GunPoseCalibration.Load(SlotKey);
+            BoundMac = PlayerPrefs.GetString(BindPref, "");
+            GunId = -1;
+        }
+
+        int PartnerGunId => Partner != null ? Partner.GunId : -1;
+
         // ---------------------------------------------------------------- どの銃を使うか
         // 近くに友だちの銃があると、ドングルはその電波も拾う。なので「自分の銃」を MAC で覚えておき、それだけを使う。
         // - 覚えた MAC があれば、その銃だけを使う
         // - 覚えていなければ、見えている銃が 1 丁だけのとき自動で使う（2 丁以上なら「銃を選ぶ」で引き金を引いてもらう）
-        const string BindPref = "gun.boundMac";
+        string BindPref => "gun.boundMac" + SlotKey;
         /// <summary>自分の銃として覚えている MAC（空 = まだ決めていない）</summary>
         public string BoundMac { get; private set; }
         /// <summary>「銃を選ぶ」中：次に引き金を引いた銃を自分の銃にする</summary>
@@ -113,11 +134,19 @@ namespace TsuriIto
             get { int n = 0; for (int i = 0; i < GunReceiver.MaxGuns; i++) if (Receiver.IsConnected(i)) n++; return n; }
         }
 
+        /// <summary>見えている銃のうち、もう片方の手に割り当てていないものの数</summary>
+        int FreeGunCount
+        {
+            get { int n = 0; for (int i = 0; i < GunReceiver.MaxGuns; i++) if (Receiver.IsConnected(i) && i != PartnerGunId) n++; return n; }
+        }
+
         bool ShouldAutoBind(int id)
         {
+            if (id == PartnerGunId) return false;
             string mac = Receiver.GetGun(id).Mac;
             if (!string.IsNullOrEmpty(BoundMac)) return mac == BoundMac;
-            return VisibleGunCount == 1 && Receiver.IsConnected(id);
+            if (Slot == 1) return false;   // 2 丁目は「銃を選ぶ」で決める
+            return FreeGunCount == 1 && Receiver.IsConnected(id);
         }
 
         void Bind(int id, bool remember)
@@ -153,7 +182,7 @@ namespace TsuriIto
             if (Receiver.IsFake) return;   // 仮データ（Space キー）はマウス側で扱う
             if (Picking)
             {
-                if (e.Button == GunButton.Trigger && e.Pressed) Bind(e.GunId, true);
+                if (e.Button == GunButton.Trigger && e.Pressed && e.GunId != PartnerGunId) Bind(e.GunId, true);
                 return;   // 選んだときの引き金では撃たない
             }
             if (e.GunId != GunId) return;   // 他の人の銃
@@ -231,6 +260,17 @@ namespace TsuriIto
             var mouse = Mouse.current;
             if (kb != null && kb.rKey.wasPressedThisFrame) Recenter();
             TryAutoBind();
+            if (Slot == 1 && !(UsingGun && Receiver.IsConnected(GunId)))
+            {
+                // 2 丁目の銃が無いとき：右クリックで、マウスの位置へ撃つ（試す用）
+                pendingFires = 0;
+                if (mouse != null)
+                {
+                    AimDirection = Cam.ScreenPointToRay(mouse.position.ReadValue() + new Vector2(-Screen.width * 0.12f, 0)).direction;
+                    if (mouse.rightButton.wasPressedThisFrame) FireDown = true;
+                }
+                return;
+            }
 
             if (UsingGun && Receiver.IsConnected(GunId))
             {

@@ -37,17 +37,21 @@ namespace TsuriIto
 
         public void Begin()
         {
+            target = Session.DevAim;
             Active = true; step = 0; warning = null; bufCount = 0; ResultMessage = null;
         }
+
+        AimInput target;   // キャリブレーションする銃（右手 / 左手）
 
         public void Cancel() { Active = false; }
 
         void Update()
         {
-            if (!subscribed && Session != null) { Session.Aim.TriggerPressed += () => { if (Active) Capture(); }; subscribed = true; }
+            if (!subscribed && Session != null) { Session.Aim.TriggerPressed += () => { if (Active && target == Session.Aim) Capture(); };
+                                                          Session.Aim2.TriggerPressed += () => { if (Active && target == Session.Aim2) Capture(); }; subscribed = true; }
             flash -= Time.deltaTime; warningTimer -= Time.deltaTime;
             if (!Active) return;
-            var aim = Session.Aim;
+            var aim = target;
             if (!aim.UsingGun) { Active = false; ResultMessage = "<color=#f97>銃がつながっていません</color>"; return; }
 
             var g = aim.Receiver.GetGun(aim.GunId);
@@ -77,7 +81,7 @@ namespace TsuriIto
             for (int i = 0; i < bufCount; i++) acc += aBuf[i];
             q[step] = qBuf[(bufHead + Buffer - 1) % Buffer];
             a[step] = acc / bufCount;
-            Session.Aim.LedBlink(1);
+            target.LedBlink(1);
             flash = 0.4f;
             warning = null;
             if (++step < Steps.Length) return;
@@ -85,8 +89,8 @@ namespace TsuriIto
             Active = false;
             var (c, err) = GunPoseCalibration.SolveFromTargets(q[0], a[0], q[1], a[1], q[2]);
             if (c == null) { ResultMessage = "<color=#f97>失敗: " + err + "</color>"; return; }
-            Session.Aim.SetPoseCalibration(c);   // 保存して、まんなかの的の向きを正面にする
-            Session.Aim.LedBlink(3);
+            target.SetPoseCalibration(c);   // 保存して、まんなかの的の向きを正面にする
+            target.LedBlink(3);
             ResultMessage = $"<color=#7f7>キャリブレーション完了（一致度 {c.Quality:0.00}）。保存しました。</color>\n銃を動かして、モデルと照準がついてくるか確かめてください";
             Session.Hud.Toast("キャリブレーション完了!");
         }

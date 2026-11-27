@@ -213,7 +213,10 @@ namespace TsuriIto
             GUILayout.Label("なまえ", label);
             Session.PlayerName = GUILayout.TextField(Session.PlayerName ?? "", 12, field);
             GUILayout.Space(14);
-            if (GUILayout.Button("ひとりで遊ぶ", button, GUILayout.Height(54))) Session.StartSolo();
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("ひとりで遊ぶ", button, GUILayout.Height(54))) Session.StartSolo(false);
+            if (GUILayout.Button("二丁拳銃", button, GUILayout.Height(54), GUILayout.Width(150))) Session.StartSolo(true);
+            GUILayout.EndHorizontal();
             GUILayout.Space(8);
             if (GUILayout.Button("ルームを作る（ホスト）", button, GUILayout.Height(54))) Session.CreateRoom();
             GUILayout.Space(8);
@@ -393,7 +396,15 @@ namespace TsuriIto
                 : (!a.Receiver.IsFake && a.VisibleGunCount > 0)
                     ? (a.Picking ? "自分のマグロ銃の引き金を引いてください" : $"マグロ銃が {a.VisibleGunCount} 丁見えています → F1「銃を選ぶ」")
                 : "マウス操作（ドングル未接続） クリック/Space で発射";
-            GUI.Label(new Rect(W - 520, H - 30, 510, 26), st, new GUIStyle(small) { alignment = TextAnchor.LowerRight, normal = { textColor = Color.white } });
+            if (Session.Dual)
+            {
+                var b2 = Session.Aim2;
+                string st2 = b2.UsingGun && b2.Receiver.IsConnected(b2.GunId) ? $"左手 {b2.Receiver.GetGun(b2.GunId).BoardName}"
+                    : b2.Picking ? "左手の銃の引き金を引いてください"
+                    : "左手の銃なし → F1「左手」で銃を選ぶ（右クリックでも撃てます）";
+                st = (a.UsingGun ? "右手 " : "") + st + "   /   " + st2;
+            }
+            GUI.Label(new Rect(W - 1000, H - 30, 990, 26), st, new GUIStyle(small) { alignment = TextAnchor.LowerRight, normal = { textColor = Color.white } });
         }
     }
 }

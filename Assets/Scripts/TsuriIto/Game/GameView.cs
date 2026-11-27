@@ -19,6 +19,10 @@ namespace TsuriIto
         public int LocalPlayerId;
         /// <summary>ゲスト側：自分の照準は通信を待たずに手元の値で表示する</summary>
         public Vector3 LocalAim = Vector3.forward;
+        /// <summary>二丁拳銃の左手の照準（null = 使っていない）</summary>
+        public Vector3? LocalAim2;
+        Transform crosshair2;
+        float localPulse2;
 
         /// <summary>イベント（捕獲など）を受け取ったとき。HUD・効果音・LED で使う</summary>
         public event System.Action<GameEvent> EventReceived;
@@ -62,6 +66,7 @@ namespace TsuriIto
             foreach (var v in nets.Values) Destroy(v.t.gameObject);
             foreach (var c in crosshairs.Values) Destroy(c.gameObject);
             fish.Clear(); nets.Clear(); crosshairs.Clear();
+            if (crosshair2 != null) { Destroy(crosshair2.gameObject); crosshair2 = null; }
             lastEventSeq = -1;
         }
 
@@ -126,7 +131,28 @@ namespace TsuriIto
             }
             foreach (var id in new List<byte>(crosshairs.Keys))
                 if (!players.Contains(id)) { Destroy(crosshairs[id].gameObject); crosshairs.Remove(id); }
+
+            // 二丁拳銃の左手の照準（同じ色で、少し小さく、逆回りに回る）
+            bool show2 = LocalAim2.HasValue && LocalPlayerId >= 0 && players.Contains((byte)LocalPlayerId);
+            if (show2 && crosshair2 == null)
+            {
+                crosshair2 = CardboardArt.Card("Crosshair2", RingTex((byte)LocalPlayerId), Vector2.one, transform, 0.5f).transform;
+                var dot = CardboardArt.Card("Dot", CardboardArt.Circle(Color.white, PlayerColors[LocalPlayerId % 4], 0.35f), Vector2.one * 0.16f, crosshair2, 0.5f);
+                dot.transform.localPosition = new Vector3(0, 0, -0.01f);
+            }
+            if (crosshair2 != null)
+            {
+                crosshair2.gameObject.SetActive(show2);
+                if (show2)
+                {
+                    crosshair2.position = Cam.transform.position + LocalAim2.Value.normalized * 6f;
+                    crosshair2.rotation = Cam.transform.rotation * Quaternion.Euler(0, 0, -localPulse2 * 90f);
+                    crosshair2.localScale = Vector3.one * 0.38f * (1f + localPulse2 * 0.5f);
+                }
+            }
         }
+
+        public void PulseLocalCrosshair2(float amount) => localPulse2 = Mathf.Max(localPulse2, amount);
 
         /// <summary>自分が撃った・当てたときに照準をぷにっとさせる</summary>
         public void PulseLocalCrosshair(float amount) => localPulse = Mathf.Max(localPulse, amount);
@@ -169,6 +195,7 @@ namespace TsuriIto
             float dt = Time.deltaTime;
             float k = 1f - Mathf.Exp(-14f * dt);
             localPulse = Mathf.MoveTowards(localPulse, 0, dt * 3f);
+            localPulse2 = Mathf.MoveTowards(localPulse2, 0, dt * 3f);
 
             foreach (var v in fish.Values)
             {

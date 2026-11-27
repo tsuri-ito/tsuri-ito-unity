@@ -51,7 +51,7 @@ namespace TsuriIto
             stage.position = cam.position + cam.rotation * pos;
             stage.rotation = cam.rotation * ViewRotation();
 
-            var aim = Session.Aim;
+            var aim = Session.DevAim;
             gunModel.localRotation = aim.GunPose ?? Quaternion.Euler(0, Mathf.Sin(Time.time) * 20f, 0);   // 未接続なら首振りデモ
 
             var rx = aim.Receiver;
@@ -166,7 +166,7 @@ namespace TsuriIto
             GUI.depth = -10;
             float s = Screen.height / 720f;
             GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1));
-            var aim = Session.Aim;
+            var aim = Session.DevAim;
             var rx = aim.Receiver;
 
             GUILayout.BeginArea(new Rect(10, 10, PanelW, 700), panel);
@@ -175,6 +175,13 @@ namespace TsuriIto
             GUILayout.BeginHorizontal();
             GUILayout.Label("デベロッパーツール", head);
             if (GUILayout.Button("閉じる (F1)", btn, GUILayout.Width(130))) Toggle();
+            GUILayout.EndHorizontal();
+
+            // ---- 調整する銃（二丁拳銃用に、左手の銃も選べる）
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("調整する銃:", text, GUILayout.Width(130));
+            if (GUILayout.Toggle(!Session.DevTargetsSecond, " 右手（ふだんの銃）", btn)) Session.DevTargetsSecond = false;
+            if (GUILayout.Toggle(Session.DevTargetsSecond, " 左手（二丁拳銃）", btn)) Session.DevTargetsSecond = true;
             GUILayout.EndHorizontal();
 
             // ---- 接続
