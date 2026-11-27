@@ -222,7 +222,7 @@ namespace TsuriIto
             GUILayout.Space(8);
             if (GUILayout.Button("ルームをさがして入る", button, GUILayout.Height(54))) Session.SearchRooms();
             GUILayout.Space(12);
-            GUILayout.Label("銃を正面に向けて キャリブボタン / トリガー長押し / R で正面リセット", small);
+            GUILayout.Label("引き金・キャリブボタンで発射。銃を正面に向けて長押し（1秒）か R で正面リセット", small);
             GUILayout.Space(6);
             if (GUILayout.Button("デベロッパーツール（F1）", button, GUILayout.Height(40))) DevTools.Toggle();
             GUILayout.EndArea();

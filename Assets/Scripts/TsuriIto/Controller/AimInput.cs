@@ -82,6 +82,7 @@ namespace TsuriIto
         float holdTimer;
         bool holdDone;
         bool triggerHeld;
+        bool calibHeld;
 
         // ---------------------------------------------------------------- 二丁拳銃
         /// <summary>0 = 1 丁目（右手・ふだん使う銃）、1 = 二丁拳銃の 2 丁目（左手）</summary>
@@ -182,16 +183,14 @@ namespace TsuriIto
             if (Receiver.IsFake) return;   // 仮データ（Space キー）はマウス側で扱う
             if (Picking)
             {
-                if (e.Button == GunButton.Trigger && e.Pressed && e.GunId != PartnerGunId) Bind(e.GunId, true);
+                if (e.Pressed && e.GunId != PartnerGunId) Bind(e.GunId, true);
                 return;   // 選んだときの引き金では撃たない
             }
             if (e.GunId != GunId) return;   // 他の人の銃
-            if (e.Button == GunButton.Trigger)
-            {
-                triggerHeld = e.Pressed;
-                if (e.Pressed) { pendingFires++; TriggerPressed?.Invoke(); }
-            }
-            else if (e.Button == GunButton.Calib && e.Pressed) Recenter();
+            // 引き金もキャリブボタンも、押したら撃つ。長押し（recenterHoldTime 秒）で正面リセット
+            if (e.Button == GunButton.Trigger) triggerHeld = e.Pressed;
+            else calibHeld = e.Pressed;
+            if (e.Pressed) { pendingFires++; TriggerPressed?.Invoke(); }
         }
 
         // ---------------------------------------------------------------- 軸設定の保存（ビルドしたアプリでも残る）
@@ -286,7 +285,7 @@ namespace TsuriIto
                 AimDirection = Cam.transform.rotation * Quaternion.Euler(-smoothAim.x, smoothAim.y, 0f) * Vector3.forward;
 
                 // トリガー長押し = 正面リセット
-                if (triggerHeld) { holdTimer += Time.deltaTime; if (holdTimer > recenterHoldTime && !holdDone) { Recenter(); holdDone = true; } }
+                if (triggerHeld || calibHeld) { holdTimer += Time.deltaTime; if (holdTimer > recenterHoldTime && !holdDone) { Recenter(); holdDone = true; } }
                 else { holdTimer = 0f; holdDone = false; }
 
                 if (pendingFires > 0) { FireDown = true; pendingFires = 0; }
