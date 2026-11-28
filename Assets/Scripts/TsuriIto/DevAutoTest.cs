@@ -14,6 +14,7 @@ namespace TsuriIto
     ///   -shortround           : 1 ラウンドを 10 秒にする（リザルト画面の確認用）
     ///   -nogun                : ドングルを開かない（エディタがドングルを使っている間に試す用）
     ///   -dual                 : ひとりで遊ぶを二丁拳銃で始める（左手でも撃つ）
+    ///   -versus               : 通信なしのふたり対戦で始める（ボットが 1P と 2P の両方で撃つ）。開始前に準備画面も撮る
     /// </summary>
     public class DevAutoTest : MonoBehaviour
     {
@@ -21,7 +22,8 @@ namespace TsuriIto
         string dir;
         float t;
         int shot;
-        bool host, join, reconnect, wizard;
+        bool host, join, reconnect, wizard, started;
+        int shotFrame;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
@@ -47,7 +49,10 @@ namespace TsuriIto
             t += Time.unscaledDeltaTime;
             bool At(float s) => prev < s && t >= s;
 
-            if (At(2f)) Capture("title");
+            bool versus = Environment.GetCommandLineArgs().Contains("-versus");
+            if (versus && At(1f)) session.Hud.OpenVersusSetup();
+            if (At(2f)) { Capture(versus ? "versus_setup" : "title"); shotFrame = Time.frameCount; }
+            if (versus && At(24f)) Capture("result");
             if (wizard && At(9f)) FindAnyObjectByType<CalibrationWizard>()?.Begin();
             if (reconnect && (At(5f) || At(8f) || At(11f) || At(14f)))
             {
@@ -55,11 +60,15 @@ namespace TsuriIto
                 session.Aim.Receiver.Reconnect();
                 Debug.Log($"AutoTest reconnect took {sw.ElapsedMilliseconds} ms -> {session.Aim.Receiver.Status}");
             }
-            if (At(2.5f))
+            // 始める（ふたり対戦は、準備画面のスクリーンショットを撮り終えてから。起動直後は 1 フレームで数秒進むことがある）
+            bool startNow = versus ? !started && t >= 3f && shotFrame > 0 && Time.frameCount > shotFrame + 3 : At(2.5f);
+            if (startNow) started = true;
+            if (startNow)
             {
                 session.PlayerName = host ? "HostBot" : join ? "GuestBot" : "SoloBot";
                 if (host) session.CreateRoom();
                 else if (join) session.SearchRooms();
+                else if (versus) { session.PlayerName2 = "ボット2"; session.StartVersus(); }
                 else session.StartSolo(System.Environment.GetCommandLineArgs().Contains("-dual"));
             }
             if (join && session.Client != null && session.Client.Joined == null && session.Client.Rooms.Count > 0)
@@ -77,6 +86,14 @@ namespace TsuriIto
                 var dir = (lead - cam).normalized;
                 if (session.Mode == SessionMode.Client) { session.Client.SetAim(dir); session.Client.Fire(); }
                 else if (session.Sim != null) { session.Sim.SetAim(0, dir); session.Sim.Fire(0, dir); }
+                // ふたり対戦の 2P：2 番目に近い魚を狙う（たまに 1P と同じ魚を取り合う）
+                if (session.Versus && session.Sim != null && s.Fish.Count > 0 && Time.frameCount % 50 < 25)
+                {
+                    var g = s.Fish.OrderBy(x => Mathf.Abs(x.Pos.x)).Skip(s.Fish.Count > 1 && Time.frameCount % 3 != 0 ? 1 : 0).First();
+                    var gsp = FishSpecies.Get(g.Species);
+                    var glead = g.Pos + Vector3.right * g.Dir * gsp.Speed * ((g.Pos - cam).magnitude / Balance.NetSpeed);
+                    session.Sim.Fire(1, (glead - cam).normalized);
+                }
                 if (session.Dual && session.Sim != null && s.Fish.Count > 1)
                 {
                     var g = s.Fish.OrderBy(x => Mathf.Abs(x.Pos.x)).Skip(1).First();
@@ -85,7 +102,7 @@ namespace TsuriIto
             }
 
             for (int k = 1; k <= 6; k++) if (At(4f + k * 2.5f)) Capture("play" + k);
-            if (t > 21f) Application.Quit();
+            if (t > (versus ? 25f : 21f)) Application.Quit();
         }
 
         void Capture(string name)

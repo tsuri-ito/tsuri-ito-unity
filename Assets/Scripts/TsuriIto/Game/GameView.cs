@@ -23,6 +23,11 @@ namespace TsuriIto
         public Vector3? LocalAim2;
         Transform crosshair2;
         float localPulse2;
+        /// <summary>ふたり対戦の 2P（この Mac で遊ぶ 2 人目）のプレイヤー番号。-1 = いない</summary>
+        public int SecondLocalPlayerId = -1;
+        /// <summary>2P の照準（通信を待たずに手元の値で表示する）</summary>
+        public Vector3 SecondLocalAim = Vector3.forward;
+        float localPulseB;
 
         /// <summary>イベント（捕獲など）を受け取ったとき。HUD・効果音・LED で使う</summary>
         public event System.Action<GameEvent> EventReceived;
@@ -122,11 +127,14 @@ namespace TsuriIto
                     dot.transform.localPosition = new Vector3(0, 0, -0.01f);
                     crosshairs[p.Id] = c;
                 }
-                bool local = p.Id == LocalPlayerId;
-                Vector3 aim = local ? LocalAim : p.Aim;
+                bool second = p.Id == SecondLocalPlayerId;
+                bool local = p.Id == LocalPlayerId || second;
+                Vector3 aim = second ? SecondLocalAim : p.Id == LocalPlayerId ? LocalAim : p.Aim;
+                float lp = second ? localPulseB : localPulse;
                 c.position = Cam.transform.position + aim.normalized * (local ? 6f : 6.2f);
-                float pulse = local ? 1f + localPulse * 0.5f : 1f;
-                c.rotation = Cam.transform.rotation * Quaternion.Euler(0, 0, local ? localPulse * 90f : 0f);
+                float pulse = local ? 1f + lp * 0.5f : 1f;
+                // ふたり対戦では 2P の照準は逆回りに回る（重なっても見分けやすい）
+                c.rotation = Cam.transform.rotation * Quaternion.Euler(0, 0, local ? lp * (second ? -90f : 90f) : 0f);
                 c.localScale = Vector3.one * (local ? 0.42f : 0.32f) * pulse;
             }
             foreach (var id in new List<byte>(crosshairs.Keys))
@@ -153,6 +161,8 @@ namespace TsuriIto
         }
 
         public void PulseLocalCrosshair2(float amount) => localPulse2 = Mathf.Max(localPulse2, amount);
+        /// <summary>ふたり対戦の 2P の照準をぷにっとさせる</summary>
+        public void PulseSecondLocalCrosshair(float amount) => localPulseB = Mathf.Max(localPulseB, amount);
 
         /// <summary>自分が撃った・当てたときに照準をぷにっとさせる</summary>
         public void PulseLocalCrosshair(float amount) => localPulse = Mathf.Max(localPulse, amount);
@@ -178,6 +188,7 @@ namespace TsuriIto
                 anim.Begin(NetTex(e.Player), v.data.Dir);
                 fish.Remove(e.FishId);
                 if (e.Player == LocalPlayerId) PulseLocalCrosshair(1f);
+                if (e.Player == SecondLocalPlayerId) PulseSecondLocalCrosshair(1f);
             }
             else if (e.Type == GameEventType.Hit && fish.TryGetValue(e.FishId, out var h))
             {
@@ -186,6 +197,7 @@ namespace TsuriIto
                 h.swingVel += 260f * (Random.value < 0.5f ? -1 : 1);   // 叩かれて振り子が大きくゆれる
                 Fx.I?.HitBurst(h.root.position, color);
                 if (e.Player == LocalPlayerId) PulseLocalCrosshair(0.7f);
+                if (e.Player == SecondLocalPlayerId) PulseSecondLocalCrosshair(0.7f);
             }
             EventReceived?.Invoke(e);
         }
@@ -196,6 +208,7 @@ namespace TsuriIto
             float k = 1f - Mathf.Exp(-14f * dt);
             localPulse = Mathf.MoveTowards(localPulse, 0, dt * 3f);
             localPulse2 = Mathf.MoveTowards(localPulse2, 0, dt * 3f);
+            localPulseB = Mathf.MoveTowards(localPulseB, 0, dt * 3f);
 
             foreach (var v in fish.Values)
             {
@@ -332,7 +345,10 @@ namespace TsuriIto
             rope.sharedMaterial = ropeMat[o];
             rope.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             // ロープの根元：画面の下（銃口のあたり）。自分以外はその人の照準側に少しずらす
-            var launch = Cam.transform.position + Cam.transform.rotation * new Vector3(n.Owner == LocalPlayerId ? 0f : (o % 2 == 0 ? -1.2f : 1.2f), -1.1f, 1.2f);
+            // ふたり対戦では 1P は左下、2P は右下から（どちらの網か見分けやすく）
+            float lx = SecondLocalPlayerId >= 0 ? (n.Owner == SecondLocalPlayerId ? 0.9f : -0.9f)
+                     : n.Owner == LocalPlayerId ? 0f : (o % 2 == 0 ? -1.2f : 1.2f);
+            var launch = Cam.transform.position + Cam.transform.rotation * new Vector3(lx, -1.1f, 1.2f);
             return new NetView { t = go.transform, rope = rope, target = n.Pos, launch = launch };
         }
 

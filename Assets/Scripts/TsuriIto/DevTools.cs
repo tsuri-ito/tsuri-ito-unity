@@ -385,8 +385,8 @@ namespace TsuriIto
             // ---- 調整する銃（二丁拳銃用に、左手の銃も選べる）
             GUILayout.BeginHorizontal();
             GUILayout.Label("調整する銃:", text, GUILayout.Width(130));
-            if (GUILayout.Toggle(!Session.DevTargetsSecond, " 右手（ふだんの銃）", btn)) Session.DevTargetsSecond = false;
-            if (GUILayout.Toggle(Session.DevTargetsSecond, " 左手（二丁拳銃）", btn)) Session.DevTargetsSecond = true;
+            if (GUILayout.Toggle(!Session.DevTargetsSecond, " 1丁目（右手・1P）", btn)) Session.DevTargetsSecond = false;
+            if (GUILayout.Toggle(Session.DevTargetsSecond, " 2丁目（左手・2P）", btn)) Session.DevTargetsSecond = true;
             GUILayout.EndHorizontal();
 
             // ---- 接続

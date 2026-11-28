@@ -183,6 +183,7 @@ arduino-cli compile --upload -p <port> --fqbn esp32:esp32:XIAO_ESP32C3 --librari
 | `-autohost` / `-autojoin` | 自動テストでルームを作る / 入る |
 | `-autoreconnect` | 自動テストで切断・再接続も試す |
 | `-dual` | 二丁拳銃で始める |
+| `-versus` | 通信なしのふたり対戦で始める（ボットが 1P と 2P で撃つ） |
 | `-shortround` | 1 ラウンドを 10 秒にする |
 | `-wizard` | キャリブレーション画面を試す |
 | `-devtools` | 起動時にデベロッパーツールを開く |

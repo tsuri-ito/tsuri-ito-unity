@@ -27,6 +27,12 @@ namespace TsuriIto
         readonly Dictionary<byte, float> scoreBump = new Dictionary<byte, float>();
         readonly Dictionary<byte, int[]> tally = new Dictionary<byte, int[]>();   // プレイヤーごとの、種類別の捕獲数
         GamePhase lastPhase = GamePhase.Lobby;
+        /// <summary>タイトルで「ふたりで対戦」の準備画面を開いている</summary>
+        bool versusSetup;
+        /// <summary>ふたり対戦：スコアの横に飛び出す「+100」</summary>
+        class ScoreFloat { public byte player; public string text; public float t; }
+        readonly List<ScoreFloat> scoreFloats = new List<ScoreFloat>();
+        int lastLeader = -1;   // ふたり対戦：いまリードしている人（逆転の判定）
         float phaseTime, bannerAge;
 
         GUIStyle box, label, big, button, field, small;
@@ -42,6 +48,8 @@ namespace TsuriIto
         }
 
         public void Toast(string msg) { toast = msg; toastTimer = 3f; }
+        /// <summary>タイトルの「ふたりで対戦」の準備画面を開く（自動テスト用）</summary>
+        public void OpenVersusSetup() => versusSetup = true;
 
         public void OnGameEvent(GameEvent e)
         {
@@ -53,7 +61,9 @@ namespace TsuriIto
                 {
                     int combo = Session.State?.GetPlayer(e.Player)?.Combo ?? 0;
                     string mult = combo > 0 ? $"  x{Balance.ComboMultiplier[combo]:0.0}" : "";
-                    popups.Add(new Popup { world = e.Pos, text = e.Points > 0 ? $"{sp.Name} +{e.Points}{mult}" : sp.Name + " ゲット!", color = color, size = e.Points >= 1000 ? 1.6f : 1f });
+                    string who = Session.Versus ? Tag(e.Player) + " " : "";
+                    popups.Add(new Popup { world = e.Pos, text = e.Points > 0 ? $"{who}{sp.Name} +{e.Points}{mult}" : sp.Name + " ゲット!", color = color, size = e.Points >= 1000 ? 1.6f : 1f });
+                    if (Session.Versus && e.Points > 0) scoreFloats.Add(new ScoreFloat { player = e.Player, text = $"+{e.Points}", t = 0 });
                     if (e.Points > 0)
                     {
                         if (!tally.TryGetValue(e.Player, out var counts)) tally[e.Player] = counts = new int[FishSpecies.All.Length];
@@ -63,10 +73,11 @@ namespace TsuriIto
                     if (sp.Pattern == FishPattern.Maguro) ShowBanner($"{PlayerName(e.Player)} がマグロを釣り上げた!!", color);
                     break;
                 case GameEventType.Hit:
-                    popups.Add(new Popup { world = e.Pos, text = $"HIT! あと{HpLeftText(e)}", color = color, size = 0.8f });
+                    popups.Add(new Popup { world = e.Pos, text = $"{(Session.Versus ? Tag(e.Player) + " " : "")}HIT! あと{HpLeftText(e)}", color = color, size = 0.8f });
+                    if (Session.Versus && e.Points > 0) scoreFloats.Add(new ScoreFloat { player = e.Player, text = $"+{e.Points}", t = 0 });
                     break;
                 case GameEventType.MaguroAppear: ShowBanner("マグロ出現! 3発当てろ!", new Color(1f, 0.85f, 0.2f)); break;
-                case GameEventType.RoundStart: ShowBanner("スタート!", Color.white); tally.Clear(); break;
+                case GameEventType.RoundStart: ShowBanner("スタート!", Color.white); tally.Clear(); lastLeader = -1; break;
                 case GameEventType.RoundEnd: ShowBanner("しゅうりょう!", Color.white); break;
             }
         }
@@ -78,6 +89,9 @@ namespace TsuriIto
         }
 
         string PlayerName(int id) => Session.State?.GetPlayer(id)?.Name ?? $"P{id + 1}";
+        /// <summary>ふたり対戦の呼び名（1P / 2P）</summary>
+        static string Tag(int id) => $"{id + 1}P";
+        static Color PColor(int id) => GameView.PlayerColors[Mathf.Clamp(id, 0, 3)];
         void ShowBanner(string s, Color c) { banner = s; bannerTimer = 2.2f; bannerColor = c; bannerAge = 0; }
 
         /// <summary>出てくるときに大きく → 元の大きさ、と弾む倍率</summary>
@@ -90,6 +104,10 @@ namespace TsuriIto
         void Update()
         {
             foreach (var p in popups) { p.t += Time.deltaTime; p.world += Vector3.up * Time.deltaTime * 1.2f; }
+            foreach (var f in scoreFloats) f.t += Time.deltaTime;
+            scoreFloats.RemoveAll(f => f.t > 1.1f);
+            if (Session.Mode != SessionMode.Title) versusSetup = false;
+            CheckLeadChange();
             popups.RemoveAll(p => p.t > 1.4f);
             bannerTimer -= Time.deltaTime; toastTimer -= Time.deltaTime; recenterFlash -= Time.deltaTime; bannerAge += Time.deltaTime;
 
@@ -122,6 +140,18 @@ namespace TsuriIto
                 if (MenuOpen && mouse.leftButton.wasPressedThisFrame) Session.Audio?.Play(Session.Audio.Click, 0.6f);
             }
             if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame && Session.Mode != SessionMode.Title && !DevTools.IsOpen) Session.BackToTitle();
+        }
+
+        /// <summary>ふたり対戦で、リードしている人が入れ替わったら「逆転!」</summary>
+        void CheckLeadChange()
+        {
+            var s = Session.State;
+            if (!Session.Versus || s == null || s.Phase != GamePhase.Playing) return;
+            var a = s.GetPlayer(0); var b = s.GetPlayer(1);
+            if (a == null || b == null || a.Score == b.Score) return;
+            int leader = a.Score > b.Score ? 0 : 1;
+            if (lastLeader >= 0 && leader != lastLeader) ShowBanner($"{Tag(leader)} {PlayerName(leader)} が逆転!", PColor(leader));
+            lastLeader = leader;
         }
 
         // ---------------------------------------------------------------- 描画
@@ -159,7 +189,7 @@ namespace TsuriIto
             if (DevTools.IsOpen) { DrawControllerStatus(); return; }   // 銃モデルが隠れないよう、ゲームの表示は消す
             switch (Session.Mode)
             {
-                case SessionMode.Title: DrawTitle(); break;
+                case SessionMode.Title: if (versusSetup) DrawVersusSetup(); else DrawTitle(); break;
                 case SessionMode.Client when Session.Client.PlayerId < 0: DrawRoomList(); break;
                 default:
                     if (s != null) DrawGame(s);
@@ -215,7 +245,7 @@ namespace TsuriIto
             Outlined(new Rect(0, 60, W, 110), "マグロ銃 つりいと", 80, new Color(1f, 0.9f, 0.6f));
             Outlined(new Rect(0, 150, W, 40), "段ボールの海で、網を撃って魚をつかまえろ!", 26, Color.white);
 
-            var inner = Panel(new Rect(W * 0.5f - 230, 220, 460, 470));
+            var inner = Panel(new Rect(W * 0.5f - 230, 210, 460, 500));
             GUILayout.BeginArea(inner);
             GUILayout.Label("なまえ", label);
             Session.PlayerName = GUILayout.TextField(Session.PlayerName ?? "", 12, field);
@@ -225,6 +255,8 @@ namespace TsuriIto
             if (GUILayout.Button("二丁拳銃", button, GUILayout.Height(54), GUILayout.Width(150))) Session.StartSolo(true);
             GUILayout.EndHorizontal();
             GUILayout.Space(8);
+            if (GUILayout.Button("ふたりで対戦（通信なし）", button, GUILayout.Height(54))) versusSetup = true;
+            GUILayout.Space(8);
             if (GUILayout.Button("ルームを作る（ホスト）", button, GUILayout.Height(54))) Session.CreateRoom();
             GUILayout.Space(8);
             if (GUILayout.Button("ルームをさがして入る", button, GUILayout.Height(54))) Session.SearchRooms();
@@ -232,6 +264,43 @@ namespace TsuriIto
             GUILayout.Label("引き金・キャリブボタンで発射。銃を画面の正面に向けて長押し（1秒）で初期値を確定（R キーは左右だけ正面リセット）", small);
             GUILayout.Space(6);
             if (GUILayout.Button("デベロッパーツール（F1）", button, GUILayout.Height(40))) DevTools.Toggle();
+            GUILayout.EndArea();
+        }
+
+        /// <summary>ふたり対戦の準備：ふたりの名前と、どの銃を使うか</summary>
+        void DrawVersusSetup()
+        {
+            Outlined(new Rect(0, 50, W, 90), "ふたりで対戦", 64, new Color(1f, 0.9f, 0.6f));
+            Outlined(new Rect(0, 125, W, 36), "1 台の Mac で、マグロ銃 2 丁で点数を競う（通信なし）", 24, Color.white);
+            var inner = Panel(new Rect(W * 0.5f - 330, 180, 660, 500));
+            GUILayout.BeginArea(inner);
+            for (int i = 0; i < 2; i++)
+            {
+                var aim = i == 0 ? Session.Aim : Session.Aim2;
+                var col = ColorUtility.ToHtmlStringRGB(PColor(i) * 0.75f);
+                GUILayout.BeginHorizontal();
+                GUILayout.Label($"<color=#{col}><b>{Tag(i)}</b></color>", new GUIStyle(label) { fontSize = 34 }, GUILayout.Width(70));
+                GUILayout.BeginVertical();
+                GUILayout.Label("なまえ", small);
+                if (i == 0) Session.PlayerName = GUILayout.TextField(Session.PlayerName ?? "", 12, field);
+                else Session.PlayerName2 = GUILayout.TextField(Session.PlayerName2 ?? "", 12, field);
+                string gun = aim.UsingGun && aim.Receiver.IsConnected(aim.GunId) ? $"マグロ銃 {aim.Receiver.GetGun(aim.GunId).BoardName}"
+                    : aim.Picking ? "銃の引き金を引いてください"
+                    : i == 0 ? "銃なし（マウス 左クリック / Space で撃つ）" : "銃なし（マウス 右クリックで撃つ）";
+                GUILayout.Label("使う銃: " + gun, small);
+                GUILayout.EndVertical();
+                GUILayout.EndHorizontal();
+                GUILayout.Space(12);
+            }
+            GUILayout.Label("銃の決め方: F1 →「調整する銃」で 1P / 2P →「〜を使う」をクリック", small);
+            GUILayout.Label("照準・網・点数の色: 1P = オレンジ、2P = 水色", small);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button($"対戦スタート（{Balance.RoundSeconds:0}秒）", button, GUILayout.Height(58))) { versusSetup = false; Session.StartVersus(); }
+            GUILayout.Space(6);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("デベロッパーツール（F1）", button, GUILayout.Height(40))) DevTools.Toggle();
+            if (GUILayout.Button("もどる", button, GUILayout.Height(40), GUILayout.Width(160))) versusSetup = false;
+            GUILayout.EndHorizontal();
             GUILayout.EndArea();
         }
 
@@ -283,7 +352,7 @@ namespace TsuriIto
                 var col = GameView.PlayerColors[Mathf.Clamp(p.Id, 0, 3)];
                 GUI.color = col; GUI.DrawTexture(new Rect(x, top.y + 4, 18, 18), white); GUI.color = Color.white;
                 string combo = p.Combo > 0 ? $" <color=#b03000>x{Balance.ComboMultiplier[p.Combo]:0.0}</color>" : "";
-                string mine = p.Id == me ? "(じぶん) " : "";
+                string mine = Session.Versus ? $"<b>{Tag(p.Id)}</b> " : p.Id == me ? "(じぶん) " : "";
                 shownScore.TryGetValue(p.Id, out float shown);
                 scoreBump.TryGetValue(p.Id, out float bump);
                 var scoreStyle = new GUIStyle(label) { fontSize = Mathf.RoundToInt(22 + bump * 5) };
@@ -292,6 +361,8 @@ namespace TsuriIto
                 GUI.Label(new Rect(x + 24, top.y - 4, slot - 30, 44), $"{mine}{p.Name}  <b>{Mathf.RoundToInt(shown)}</b>点{combo}", scoreStyle);
                 x += slot;
             }
+
+            if (Session.Versus) DrawVersusExtras(s, top);
 
             // ---- 中央：カウントダウン
             if (s.Phase == GamePhase.Countdown)
@@ -304,7 +375,7 @@ namespace TsuriIto
 
             // ---- コンボ（自分）
             var mePlayer = s.GetPlayer(me);
-            if (mePlayer != null && mePlayer.Combo > 0 && s.Phase == GamePhase.Playing)
+            if (!Session.Versus && mePlayer != null && mePlayer.Combo > 0 && s.Phase == GamePhase.Playing)
             {
                 float pulse = 1f + Mathf.Sin(Time.time * 10f) * 0.06f;
                 var cc = Color.Lerp(new Color(1f, 0.85f, 0.3f), new Color(1f, 0.35f, 0.2f), mePlayer.Combo / 3f);
@@ -336,10 +407,18 @@ namespace TsuriIto
             if (s.Phase == GamePhase.Result && phaseTime > 1.8f)   // 「しゅうりょう!」を見せてから
             {
                 var ranked = s.Players.OrderByDescending(p => p.Score).ToList();
-                float h = 150 + ranked.Count * 110 + 110;
+                float h = 150 + ranked.Count * 110 + 110 + (Session.Versus ? 50 : 0);
                 var inner = Panel(new Rect(W * 0.5f - 330, Mathf.Max(90, (H - h) * 0.5f), 660, h));
                 GUILayout.BeginArea(inner);
                 GUILayout.Label("<b>けっか</b>", new GUIStyle(label) { fontSize = 40, alignment = TextAnchor.MiddleCenter });
+                if (Session.Versus && ranked.Count == 2 && phaseTime > 2.3f + 0.7f)
+                {
+                    bool draw = ranked[0].Score == ranked[1].Score;
+                    var wc = ColorUtility.ToHtmlStringRGB(PColor(ranked[0].Id) * 0.75f);
+                    float age = phaseTime - 3f;
+                    GUILayout.Label(draw ? "<b>引き分け!</b>" : $"<color=#{wc}><b>{Tag(ranked[0].Id)} {ranked[0].Name} の勝ち!</b></color>",
+                        new GUIStyle(label) { fontSize = Mathf.RoundToInt(34 * PopScale(age, 1.3f)), alignment = TextAnchor.MiddleCenter }, GUILayout.Height(48));
+                }
                 GUILayout.Space(10);
                 // 下の順位から 1 人ずつ発表する
                 for (int i = 0; i < ranked.Count; i++)
@@ -349,9 +428,11 @@ namespace TsuriIto
                     float age = phaseTime - showAt;
                     if (age < 0) { GUILayout.Space(110); continue; }
                     var col = ColorUtility.ToHtmlStringRGB(GameView.PlayerColors[Mathf.Clamp(p.Id, 0, 3)] * 0.7f);
-                    bool winner = i == 0 && ranked.Count > 1;
+                    bool winner = i == 0 && ranked.Count > 1 && ranked[0].Score > ranked[1].Score;
                     var rowStyle = new GUIStyle(label) { fontSize = Mathf.RoundToInt((winner ? 32 : 27) * PopScale(age, 1.2f)) };
-                    string rankText = winner ? "<color=#c08000>★ 1位</color>" : $"{i + 1}位";
+                    int rank = 1 + ranked.Count(q => q.Score > p.Score);   // 同点は同じ順位
+                    string rankText = winner ? "<color=#c08000>★ 1位</color>" : $"{rank}位";
+                    if (Session.Versus) rankText += $" {Tag(p.Id)}";
                     GUILayout.Label($"{rankText}  <color=#{col}><b>{p.Name}</b></color>   <b>{p.Score}</b>点  （{p.Catches}匹）", rowStyle, GUILayout.Height(46));
                     // 種類別に、魚の絵と数
                     var row = GUILayoutUtility.GetRect(600, 56);
@@ -396,6 +477,60 @@ namespace TsuriIto
             }
         }
 
+        /// <summary>ふたり対戦の演出：綱引きバー、スコアの「+100」、照準の 1P/2P の札、ふたり分のコンボ</summary>
+        void DrawVersusExtras(WorldState s, Rect top)
+        {
+            var a = s.GetPlayer(0); var b = s.GetPlayer(1);
+            if (a == null || b == null) return;
+            shownScore.TryGetValue(0, out float sa); shownScore.TryGetValue(1, out float sb);
+
+            // 綱引きバー（上のパネルのすぐ下）：オレンジが多いほど 1P がリード
+            float share = sa + sb > 0 ? sa / (sa + sb) : 0.5f;
+            var bar = new Rect(W * 0.5f - 260, 84, 520, 16);
+            GUI.color = new Color(0, 0, 0, 0.35f); GUI.DrawTexture(new Rect(bar.x - 3, bar.y - 3, bar.width + 6, bar.height + 6), white);
+            GUI.color = PColor(0); GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * share, bar.height), white);
+            GUI.color = PColor(1); GUI.DrawTexture(new Rect(bar.x + bar.width * share, bar.y, bar.width * (1 - share), bar.height), white);
+            GUI.color = Color.white; GUI.DrawTexture(new Rect(bar.x + bar.width * share - 2, bar.y - 5, 4, bar.height + 10), white);
+            GUI.color = Color.white;
+            Outlined(new Rect(bar.x - 70, bar.y - 12, 60, 40), Tag(0), 22, PColor(0));
+            Outlined(new Rect(bar.xMax + 10, bar.y - 12, 60, 40), Tag(1), 22, PColor(1));
+
+            // スコアの「+100」（その人の点数の右から、上へ飛び出す）
+            float slot = Mathf.Min(430f, (top.width - 240f) / Mathf.Max(1, s.Players.Count));
+            foreach (var f in scoreFloats)
+            {
+                float x = top.x + 240 + slot * f.player + 330;
+                float alpha = Mathf.Clamp01((1.1f - f.t) * 3f);
+                var c = PColor(f.player);
+                Outlined(new Rect(x - 80, 14 - f.t * 26f, 160, 40), f.text, Mathf.RoundToInt(28 * PopScale(f.t, 1.5f)), new Color(c.r, c.g, c.b, alpha));
+            }
+
+            // 照準の下に 1P / 2P の札
+            if (s.Phase != GamePhase.Result)
+            {
+                var cam = Session.Stage.Cam;
+                for (int i = 0; i < 2; i++)
+                {
+                    var dir = (i == 0 ? Session.Aim : Session.Aim2).AimDirection;
+                    var sp = cam.WorldToScreenPoint(cam.transform.position + dir.normalized * 6f);
+                    if (sp.z <= 0) continue;
+                    var pos = new Vector2(sp.x, Screen.height - sp.y) / Scale;
+                    Outlined(new Rect(pos.x - 40, pos.y + 34, 80, 30), Tag(i), 22, PColor(i));
+                }
+            }
+
+            // ふたり分のコンボ（1P は左下、2P は右下）
+            if (s.Phase == GamePhase.Playing)
+                for (int i = 0; i < 2; i++)
+                {
+                    var p = i == 0 ? a : b;
+                    if (p.Combo <= 0) continue;
+                    float pulse = 1f + Mathf.Sin(Time.time * 10f + i) * 0.06f;
+                    var r = i == 0 ? new Rect(350, H - 120, 440, 60) : new Rect(W - 470, H - 120, 440, 60);
+                    Outlined(r, $"{Tag(i)} コンボ x{Balance.ComboMultiplier[p.Combo]:0.0}!", Mathf.RoundToInt(36 * pulse), PColor(i));
+                }
+        }
+
         void DrawControllerStatus()
         {
             var a = Session.Aim;
@@ -405,7 +540,15 @@ namespace TsuriIto
                 : (!a.Receiver.IsFake && a.VisibleGunCount > 0)
                     ? (a.Picking ? "自分のマグロ銃の引き金を引いてください" : $"マグロ銃が {a.VisibleGunCount} 丁見えています → F1「銃を選ぶ」")
                 : "マウス操作（ドングル未接続） クリック/Space で発射";
-            if (Session.Dual)
+            if (Session.Versus || versusSetup)
+            {
+                var b2 = Session.Aim2;
+                string st2 = b2.UsingGun && b2.Receiver.IsConnected(b2.GunId) ? $"2P {b2.Receiver.GetGun(b2.GunId).BoardName}"
+                    : b2.Picking ? "2P の銃の引き金を引いてください"
+                    : "2P 銃なし → F1「2P」で銃を選ぶ（右クリックでも撃てます）";
+                st = "1P " + st + "   /   " + st2;
+            }
+            else if (Session.Dual)
             {
                 var b2 = Session.Aim2;
                 string st2 = b2.UsingGun && b2.Receiver.IsConnected(b2.GunId) ? $"左手 {b2.Receiver.GetGun(b2.GunId).BoardName}"

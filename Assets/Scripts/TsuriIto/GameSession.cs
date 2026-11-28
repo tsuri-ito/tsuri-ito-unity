@@ -19,6 +19,8 @@ namespace TsuriIto
         public AimInput Aim2 { get; private set; }
         /// <summary>二丁拳銃で遊んでいるか（ひとりで遊ぶときだけ）</summary>
         public bool Dual { get; private set; }
+        /// <summary>通信なしのふたり対戦（1 台の Mac・1 つのドングルに銃 2 丁。1P = Aim、2P = Aim2）</summary>
+        public bool Versus { get; private set; }
         /// <summary>デベロッパーツールで調整する銃（右手 / 左手）</summary>
         public AimInput DevAim => DevTargetsSecond ? Aim2 : Aim;
         public bool DevTargetsSecond;
@@ -29,6 +31,8 @@ namespace TsuriIto
         public GameAudio Audio { get; private set; }
 
         public string PlayerName = "";
+        /// <summary>ふたり対戦の 2P の名前</summary>
+        public string PlayerName2 = "";
 
         /// <summary>今表示している状態（ホスト・ひとり = 自分の計算結果、ゲスト = 受け取ったもの）</summary>
         public WorldState State => Mode == SessionMode.Client ? Client?.State : Sim?.State;
@@ -58,6 +62,7 @@ namespace TsuriIto
         {
             Application.targetFrameRate = 120;
             PlayerName = PlayerPrefs.GetString("playerName", System.Environment.UserName);
+            PlayerName2 = PlayerPrefs.GetString("playerName2", "プレイヤー2");
 
             Stage = new GameObject("Ocean").AddComponent<OceanStage>();
             Stage.transform.SetParent(transform, false);
@@ -76,11 +81,11 @@ namespace TsuriIto
 
             Aim = gameObject.AddComponent<AimInput>();
             Aim.Cam = Stage.Cam;
-            Aim.GunBound += name => Hud?.Toast($"マグロ銃 {name} を{(Dual ? "右手で" : "")}使います");
+            Aim.GunBound += name => Hud?.Toast($"マグロ銃 {name} を{(Dual ? "右手で" : Versus ? "1P で" : "")}使います");
             Aim2 = gameObject.AddComponent<AimInput>();
             Aim2.MakeSecondGun(Aim);
             Aim2.Cam = Stage.Cam;
-            Aim2.GunBound += name => Hud?.Toast($"マグロ銃 {name} を左手で使います");
+            Aim2.GunBound += name => Hud?.Toast($"マグロ銃 {name} を{(Versus ? "2P" : "左手")}で使います");
             Hud = gameObject.AddComponent<GameHud>();
             Hud.Session = this;
             gameObject.AddComponent<DevTools>().Session = this;
@@ -100,6 +105,18 @@ namespace TsuriIto
             Dual = dual;
             Sim = NewSim();
             Sim.AddPlayer(0, PlayerName);
+            Sim.StartRound();
+        }
+
+        /// <summary>通信なしのふたり対戦。1P = 1 丁目の銃（またはマウス左クリック）、2P = 2 丁目の銃（または右クリック）</summary>
+        public void StartVersus()
+        {
+            Cleanup();
+            Mode = SessionMode.Solo;
+            Versus = true;
+            Sim = NewSim();
+            Sim.AddPlayer(0, string.IsNullOrWhiteSpace(PlayerName) ? "プレイヤー1" : PlayerName);
+            Sim.AddPlayer(1, string.IsNullOrWhiteSpace(PlayerName2) ? "プレイヤー2" : PlayerName2);
             Sim.StartRound();
         }
 
@@ -146,8 +163,10 @@ namespace TsuriIto
             Client?.Dispose(); Client = null;
             Sim = null;
             Dual = false;
+            Versus = false;
             showing = null;
             PlayerPrefs.SetString("playerName", PlayerName);
+            PlayerPrefs.SetString("playerName2", PlayerName2);
         }
 
         void OnDestroy() => Cleanup();
@@ -159,6 +178,8 @@ namespace TsuriIto
             float dt = Time.deltaTime;
             View.LocalAim = Aim.AimDirection;
             View.LocalAim2 = Dual && Mode == SessionMode.Solo ? Aim2.AimDirection : (Vector3?)null;
+            View.SecondLocalPlayerId = Versus ? 1 : -1;
+            View.SecondLocalAim = Aim2.AimDirection;
 
             switch (Mode)
             {
@@ -172,7 +193,9 @@ namespace TsuriIto
                 case SessionMode.Host:
                     if (Aim.FireDown && !Hud.MenuOpen && !DevTools.IsOpen && Sim.Fire(0, Aim.AimDirection)) OnLocalFire();
                     if (Dual && Aim2.FireDown && !Hud.MenuOpen && !DevTools.IsOpen && Sim.Fire(0, Aim2.AimDirection, 1)) OnLocalFire2();
+                    if (Versus && Aim2.FireDown && !Hud.MenuOpen && !DevTools.IsOpen && Sim.Fire(1, Aim2.AimDirection)) OnPlayer2Fire();
                     Sim.SetAim(0, Aim.AimDirection);
+                    if (Versus) Sim.SetAim(1, Aim2.AimDirection);
                     Sim.Tick(dt);
                     Host?.Update(dt);
                     View.LocalPlayerId = 0;
@@ -223,7 +246,7 @@ namespace TsuriIto
         void OnLocalFire()
         {
             Aim.LedPulse();
-            Audio.Play(Audio.Fire, 0.9f, Random.Range(0.95f, 1.08f));
+            Audio.Play(Audio.Fire, 0.9f, Random.Range(0.95f, 1.08f), Versus ? -0.35f : 0f);
             View.PulseLocalCrosshair(0.35f);
         }
 
@@ -234,12 +257,24 @@ namespace TsuriIto
             View.PulseLocalCrosshair2(0.35f);
         }
 
+        /// <summary>ふたり対戦の 2P が撃ったとき（音は少し右から）</summary>
+        void OnPlayer2Fire()
+        {
+            Aim2.LedPulse();
+            Audio.Play(Audio.Fire, 0.9f, Random.Range(1.05f, 1.15f), 0.35f);
+            View.PulseSecondLocalCrosshair(0.35f);
+        }
+
+        /// <summary>この Mac で遊んでいるプレイヤーか（ふたり対戦なら 1P も 2P も）</summary>
+        public bool IsLocalPlayer(int id) => id == LocalPlayerId || (Versus && id == 1);
+
         void OnNetSpawned(NetData n)
         {
             var cam = Stage.Cam.transform;
-            Fx.I?.MuzzleBubbles(cam.position + cam.rotation * new Vector3(0, -0.9f, 1.6f), (n.Pos - cam.position).normalized);
+            float bx = Versus ? (n.Owner == 1 ? 0.9f : -0.9f) : 0f;   // ふたり対戦: 1P は左下、2P は右下から
+            Fx.I?.MuzzleBubbles(cam.position + cam.rotation * new Vector3(bx, -0.9f, 1.6f), (n.Pos - cam.position).normalized);
             // 自分の網の音は撃った瞬間に鳴らしている。ほかの人の網は少し小さく、その方向から
-            if (n.Owner != LocalPlayerId && Mode != SessionMode.Title)
+            if (!IsLocalPlayer(n.Owner) && Mode != SessionMode.Title)
                 Audio.Play(Audio.Fire, 0.45f, Random.Range(0.9f, 1.0f), GameAudio.PanOf(Stage.Cam, n.Pos));
         }
 
@@ -248,7 +283,7 @@ namespace TsuriIto
             Hud.OnGameEvent(e);
             if (Mode == SessionMode.Title) return;   // タイトル画面の背景の海は静かに
             float pan = GameAudio.PanOf(Stage.Cam, e.Pos);
-            bool mine = e.Player == LocalPlayerId;
+            bool mine = IsLocalPlayer(e.Player);
             switch (e.Type)
             {
                 case GameEventType.Hit:
@@ -276,7 +311,12 @@ namespace TsuriIto
                 case GameEventType.RoundStart: Audio.Play(Audio.Whistle, 0.9f); break;
                 case GameEventType.RoundEnd: Audio.Play(Audio.Gong, 1f); Stage.CamFx.Shake(0.4f); break;
             }
-            if (e.Type == GameEventType.Catch && e.Player == LocalPlayerId)
+            if (e.Type == GameEventType.Catch && Versus)
+            {
+                // ふたり対戦：捕まえた人の銃だけ光らせる
+                (e.Player == 1 ? Aim2 : Aim).LedBlink(e.Points >= 1000 ? 5 : 2);
+            }
+            else if (e.Type == GameEventType.Catch && e.Player == LocalPlayerId)
             {
                 Aim.LedBlink(e.Points >= 1000 ? 5 : 2);
                 if (Dual) Aim2.LedBlink(e.Points >= 1000 ? 5 : 2);
