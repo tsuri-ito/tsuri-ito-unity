@@ -210,7 +210,7 @@ namespace TsuriIto
                     lastCountdown = c;
                     break;
                 case GamePhase.Playing:
-                    Audio.SetMood(s.TimeLeft <= 15f ? MusicMood.Tense : MusicMood.Play);
+                    Audio.SetMood(s.TimeLeft <= 10f ? MusicMood.Tense : MusicMood.Play);
                     int sec = Mathf.CeilToInt(s.TimeLeft);
                     if (s.TimeLeft <= 10f && sec != lastTick) Audio.Play(Audio.Tick, 0.9f, sec <= 3 ? 1.3f : 1f);
                     lastTick = sec;

@@ -88,7 +88,7 @@ namespace TsuriIto
         {
             spawnTimer -= dt;
             // 終盤は少し出やすくして盛り上げる
-            float interval = Balance.SpawnInterval * (State.Phase == GamePhase.Playing && State.TimeLeft < 20f ? 0.7f : 1f);
+            float interval = Balance.SpawnInterval * (State.Phase == GamePhase.Playing && State.TimeLeft < 10f ? 0.7f : 1f);
             if (spawnTimer > 0 || State.Fish.Count >= Balance.MaxFish) return;
             spawnTimer = interval * (0.6f + (float)rng.NextDouble() * 0.8f);
 

@@ -59,7 +59,7 @@ namespace TsuriIto
     /// <summary>ゲーム全体の調整値</summary>
     public static class Balance
     {
-        public static float RoundSeconds = 90f;   // 自動テスト（-shortround）で短くできるよう static
+        public static float RoundSeconds = 30f;   // 自動テスト（-shortround）で短くできるよう static
         public const int MaxFish = 12;
         public const float SpawnInterval = 0.7f;
         public const float NetSpeed = 26f;
