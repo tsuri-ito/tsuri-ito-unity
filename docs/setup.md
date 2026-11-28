@@ -186,6 +186,7 @@ arduino-cli compile --upload -p <port> --fqbn esp32:esp32:XIAO_ESP32C3 --librari
 | `-fullround` | 30 秒のラウンドを最後まで遊び、各段階と結果を撮る |
 | `-attraction` | アトラクションの流れ（タイトル → … → ありがとう → タイトル）を係員のキー操作の代わりに進めて、各画面を撮る（`-versus` でふたり対戦） |
 | `-resendoutbox` | 送信待ちの結果を、起動時にサーバーへ一括送信する |
+| `-station-config <path>` | 展示の API の設定ファイル（station.json）の場所（既定は persistentDataPath/station.json。[server-integration.md](server-integration.md) 0 章） |
 | `-replay` | ラウンドのあとタイトルに戻り、もう一度始める（前のゲームの表示が残らないかの確認） |
 | `-versus` | 通信なしのふたり対戦で始める（ボットが 1P と 2P で撃つ） |
 | `-shortround` | 1 ラウンドを 10 秒にする |

@@ -142,7 +142,7 @@ namespace TsuriIto
         {
             var flow = AttractionFlow.I;
             if (flow == null) return;
-            if (flow.Current != lastFlowStep) { lastFlowStep = flow.Current; stepAt = t; shotTaken = false; Debug.Log($"AutoTest flow: {flow.Current} at {t:0.0}s"); }
+            if (flow.Current != lastFlowStep) { lastFlowStep = flow.Current; stepAt = t; shotTaken = false; explainPressed = false; Debug.Log($"AutoTest flow: {flow.Current} at {t:0.0}s"); }
             float inStep = t - stepAt;
             // 各画面で 0.9 秒たったら撮り、1.3 秒たったら進める（ゲーム・リザルト・ありがとうは自分で進む / 待つ）
             if (!shotTaken && inStep > (flow.Current == AttractionFlow.Step.Result ? 6.5f : 0.9f) && flow.Current != AttractionFlow.Step.Game) { shotTaken = true; Capture("flow_" + flow.Current + (titleRound > 0 && flow.Current == AttractionFlow.Step.Title ? "_again" : "")); }
@@ -156,12 +156,18 @@ namespace TsuriIto
                 case AttractionFlow.Step.SoloStyle: if (inStep > 1.3f) flow.DebugNext(Environment.GetCommandLineArgs().Contains("-dual") ? 1 : 0); break;
                 case AttractionFlow.Step.Calib1:
                 case AttractionFlow.Step.Calib2:
-                case AttractionFlow.Step.Explain: if (inStep > (flow.Current == AttractionFlow.Step.Explain ? 2.5f : 1.3f)) flow.DebugNext(); break;
+                case AttractionFlow.Step.Explain:
+                    // 展示のテスト（-station-config）では 1 回だけ押して、係の「開始」（round_started）を待つ
+                    if (inStep > (flow.Current == AttractionFlow.Step.Explain ? 2.5f : 1.3f) && (!stationTest || !explainPressed)) { flow.DebugNext(); explainPressed = true; }
+                    if (stationTest && inStep > 4f && !waitShot) { waitShot = true; Capture("flow_Explain_waiting"); }
+                    break;
                 case AttractionFlow.Step.Game: if (inStep > 9f && inStep - Time.unscaledDeltaTime <= 9f) Capture("flow_Game"); break;
                 case AttractionFlow.Step.Result: if (inStep > 7f) flow.DebugNext(); break;   // 引き金の代わり（最低 3 秒は待つ）
             }
             if (t > 60f) Application.Quit();
         }
+        bool stationTest => Environment.GetCommandLineArgs().Contains("-station-config");
+        bool explainPressed, waitShot;
         AttractionFlow.Step lastFlowStep = (AttractionFlow.Step)(-1);
         float stepAt;
         bool shotTaken;

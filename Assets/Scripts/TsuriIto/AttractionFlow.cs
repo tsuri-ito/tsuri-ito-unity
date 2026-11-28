@@ -62,11 +62,35 @@ namespace TsuriIto
         void Start()
         {
             Session.Aim.Receiver.ButtonEvent += e => { if (e.Pressed) pressedGuns.Add(e.GunId); };
+            if (Session.Station != null)
+            {
+                // 係が回を中止した：点数は送らずタイトルへ
+                Session.Station.RoundAborted += id =>
+                {
+                    if (Current == Step.Title || Current == Step.Thanks || Current == Step.Staff) return;
+                    Session.Hud.Toast("係の人がこの回を中止しました");
+                    GoTitle();
+                };
+            }
             GoTitle();
         }
 
+        // ---------------------------------------------------------------- 展示の API（station.json があるとき）
+        /// <summary>展示の API につなぐ設定がある（参加者・開始・結果はサーバーが決める）</summary>
+        bool StationMode => Session.Station != null && Session.Station.Configured;
+        StationClient St => Session.Station;
+        /// <summary>この回の参加者を、サーバーの一覧から取り直す（先頭から 2 人まで。銃は 2 丁）</summary>
+        void TakeStationPlayers()
+        {
+            participants[0] = participants[1] = null;
+            for (int i = 0; i < 2 && i < St.Players.Count; i++) participants[i] = new ServerPlayer { id = St.Players[i].userId, name = St.Players[i].displayName };
+        }
+        bool StationPlaying => StationMode && St.Round != null && St.Round.status == "playing";
+        string playedRoundId;
+        bool rankingAfterHello;
+
         // ---------------------------------------------------------------- 進み方
-        void Go(Step s) { Current = s; stepTime = 0; hovered = -1; if (s != Step.Mode) debugChoice = -1; }
+        void Go(Step s) { Current = s; stepTime = 0; hovered = -1; if (s != Step.Mode) debugChoice = -1; if (s == Step.Explain) explainReady = false; }
 
         void GoTitle()
         {
@@ -78,7 +102,9 @@ namespace TsuriIto
             Session.ClearParticipants();
             Active = true;
             Go(Step.Title);
+            playedRoundId = null;
             FetchRanking();
+            rankingAfterHello = !StationMode || St.Connected;
         }
 
         void Update()
@@ -117,6 +143,8 @@ namespace TsuriIto
             switch (Current)
             {
                 case Step.Title:
+                    // 起動直後など、まだ API につながっていなかった：つながったら 1 回だけ取り直す
+                    if (!rankingAfterHello && StationMode && St.Connected) { rankingAfterHello = true; FetchRanking(); }
                     if (stepTime < 0.5f) break;
                     if (presses.Count > 0)
                     {
@@ -129,6 +157,13 @@ namespace TsuriIto
                     break;
 
                 case Step.Server:
+                    if (StationMode)
+                    {
+                        // 係がカードを読んで参加者が入るまで待つ（係員は Space で名前なしのまま進められる）
+                        TakeStationPlayers();
+                        if ((St.Players.Count > 0 && stepTime >= ServerMinSeconds) || (keyNext && stepTime > 0.3f)) Go(Step.Calib1);
+                        break;
+                    }
                     bool offline = ScoreServer.Current is OfflineScoreServer;   // サーバーなし（クライアントだけ）なら待たない
                     if ((serverReplied && stepTime >= (offline ? 0.6f : ServerMinSeconds)) || stepTime >= ServerTimeout || (keyNext && stepTime > 0.3f)) Go(Step.Calib1);
                     break;
@@ -140,7 +175,14 @@ namespace TsuriIto
                         if (aim1.UsingGun) { aim1.SetZeroNow(); aim1.LedBlink(2); }
                         Flash("OK!");
                         Session.Audio.Play(Session.Audio.Combo, 0.9f);
-                        Go(Step.Mode);
+                        if (StationMode && St.Players.Count > 0)
+                        {
+                            // 展示：人数はサーバーの参加者で決まる（2 人以上 = 対戦、1 人 = ひとりで遊ぶ → 1 丁 / 二丁）
+                            TakeStationPlayers();
+                            versus = St.Players.Count >= 2;
+                            if (versus) { Session.Aim2.StartPicking(); Go(Step.Calib2); } else Go(Step.SoloStyle);
+                        }
+                        else Go(Step.Mode);
                     }
                     break;
 
@@ -198,9 +240,14 @@ namespace TsuriIto
                 }
 
                 case Step.Explain:
-                    if (stepTime >= ExplainAutoStart || (stepTime >= ExplainMinSeconds && (AnyParticipantPressed(presses) || keyNext || MouseClicked())))
-                        StartGame();
+                {
+                    bool ready = stepTime >= ExplainAutoStart || (stepTime >= ExplainMinSeconds && (AnyParticipantPressed(presses) || keyNext || MouseClicked()));
+                    if (ready) explainReady = true;
+                    // 展示：係が「開始」するまで（round_started）プレイを始めない。係員の Space だけは、待たずに始められる（点数は送られない）
+                    bool waitStation = StationMode && participants[0] != null && !string.IsNullOrEmpty(participants[0].id) && !StationPlaying;
+                    if (explainReady && (!waitStation || (keyNext && stepTime > ExplainMinSeconds + 1f))) StartGame();
                     break;
+                }
 
                 case Step.Game:
                     if (Session.State != null && Session.State.Phase == GamePhase.Result) { confirmed[0] = confirmed[1] = false; Go(Step.Result); }
@@ -300,8 +347,19 @@ namespace TsuriIto
             });
         }
 
+        bool explainReady;
+
         void StartGame()
         {
+            explainReady = false;
+            if (StationPlaying)
+            {
+                // round_started の参加者で始める（この順にプレイヤー番号。3 人目以降は今回はプレイできない = 点数を送らない）
+                TakeStationPlayers();
+                if (versus && St.Players.Count < 2) versus = false;
+                Session.StationRoundId = St.Round.id;
+                playedRoundId = St.Round.id;
+            }
             var p = new ServerPlayer[versus ? 2 : 1];   // 二丁拳銃もひとりぶん
             for (int i = 0; i < p.Length; i++)
                 p[i] = participants[i] ?? new ServerPlayer { id = "", name = $"プレイヤー{i + 1}" };
@@ -367,6 +425,7 @@ namespace TsuriIto
             float p = Pulse(5f);
             hud.Outlined(new Rect(0, 565, W, 80), "引き金を引いてスタート!", Mathf.RoundToInt(50 + p * 8), Color.Lerp(Color.white, new Color(1f, 0.85f, 0.3f), p));
             hud.Outlined(new Rect(0, H - 60, W, 30), "係員の方: Space / Enter でも進めます。Tab で係員用メニュー", 18, new Color(1, 1, 1, 0.6f));
+            DrawStationStatus(hud);
         }
 
         /// <summary>タイトルのランキング（上位 5 件）。無い・取れないときは小さく一言</summary>
@@ -395,8 +454,41 @@ namespace TsuriIto
                 GUI.Label(new Rect(r.x + 20, r.yMax - 30, r.width - 40, 24), rankingNote, new GUIStyle(small) { fontSize = 15, alignment = TextAnchor.MiddleRight });
         }
 
+        /// <summary>展示の API の状態（左上に小さく）と、受付中の参加者</summary>
+        void DrawStationStatus(GameHud hud)
+        {
+            if (Session.Station == null) return;
+            string s = StationMode ? (St.Connected ? $"展示サーバー: 接続中（{St.StationName}）" : "展示サーバー: 接続待ち…")
+                     : !string.IsNullOrEmpty(St.SettingsNote) ? "展示サーバー: " + St.SettingsNote : "サーバーなし（この端末だけで遊べます）";
+            GUI.Label(new Rect(16, 8, W * 0.7f, 24), s, new GUIStyle(small) { fontSize = 15, normal = { textColor = new Color(1, 1, 1, 0.75f) } });
+            if (StationMode && St.Players.Count > 0)
+            {
+                string names = string.Join("、", St.Players.Take(4).Select(p => p.displayName + " さん")) + (St.Players.Count > 4 ? " ほか" : "");
+                hud.Outlined(new Rect(0, 262, W, 34), "受付中: " + names, 24, new Color(1f, 0.95f, 0.8f));
+            }
+        }
+
         void DrawServer(GameHud hud)
         {
+            if (StationMode)
+            {
+                hud.Outlined(new Rect(0, 200, W, 80), "じゅんび中" + new string('・', 1 + (int)(Time.time * 3f) % 3), 56, Color.white);
+                var box = new Rect(W * 0.5f - 300, 320, 600, 220);
+                GUI.Box(box, GUIContent.none, panel);
+                GUILayout.BeginArea(new Rect(box.x + 24, box.y + 20, box.width - 48, box.height - 40));
+                GUILayout.Label(St.Connected ? $"展示サーバーにつながっています（{St.StationName}）" : "展示サーバーにつないでいます…", small);
+                GUILayout.Space(8);
+                if (St.Players.Count == 0) GUILayout.Label("係の人がカードを読むのを待っています", label);
+                else
+                {
+                    GUILayout.Label("<b>この回の参加者</b>", label);
+                    for (int i = 0; i < St.Players.Count && i < 4; i++)
+                        GUILayout.Label((i < 2 ? $"{i + 1}P  " : "　　") + $"<b>{St.Players[i].displayName}</b> さん" + (i >= 2 ? "（今回は見学）" : ""), label);
+                }
+                GUILayout.EndArea();
+                if (St.Players.Count > 2) hud.Outlined(new Rect(0, 560, W, 30), $"銃は 2 丁なので、{St.Players.Count - 2} 人は今回プレイできません", 22, new Color(1f, 0.8f, 0.6f));
+                return;
+            }
             string dots = new string('・', 1 + (int)(Time.time * 3f) % 3);
             hud.Outlined(new Rect(0, 200, W, 80), "じゅんび中" + dots, 56, Color.white);
             var inner = new Rect(W * 0.5f - 300, 320, 600, 200);
@@ -513,9 +605,16 @@ namespace TsuriIto
             hud.DrawFishLegend(new Rect(W * 0.55f + 20, 110, W * 0.45f - 60, 260));
             float p = Pulse(5f);
             float left = ExplainAutoStart - stepTime;
-            string go = stepTime < ExplainMinSeconds ? "よく読んでね…" : "引き金を引いたらスタート!";
-            hud.Outlined(new Rect(W * 0.55f, 420, W * 0.45f - 20, 70), go, Mathf.RoundToInt(38 + p * 6), Color.Lerp(Color.white, new Color(1f, 0.85f, 0.3f), p));
-            hud.Outlined(new Rect(W * 0.55f, 490, W * 0.45f - 20, 30), $"（{Mathf.CeilToInt(left)} 秒たつと自動でスタート）", 20, new Color(1, 1, 1, 0.75f));
+            bool waitStation = StationMode && participants[0] != null && !string.IsNullOrEmpty(participants[0].id) && !StationPlaying;
+            string go = stepTime < ExplainMinSeconds ? "よく読んでね…" : explainReady && waitStation ? "係の人がスタートするのを待っています" : "引き金を引いたらスタート!";
+            if (explainReady && waitStation)
+            {
+                hud.Outlined(new Rect(W * 0.55f, 410, W * 0.45f - 20, 50), "係の人がスタートするのを", 30, Color.Lerp(Color.white, new Color(1f, 0.85f, 0.3f), p));
+                hud.Outlined(new Rect(W * 0.55f, 455, W * 0.45f - 20, 50), "待っています", 30, Color.Lerp(Color.white, new Color(1f, 0.85f, 0.3f), p));
+            }
+            else hud.Outlined(new Rect(W * 0.55f, 420, W * 0.45f - 20, 70), go, Mathf.RoundToInt(38 + p * 6), Color.Lerp(Color.white, new Color(1f, 0.85f, 0.3f), p));
+            if (!(explainReady && waitStation))
+                hud.Outlined(new Rect(W * 0.55f, 490, W * 0.45f - 20, 30), $"（{Mathf.CeilToInt(Mathf.Max(0, left))} 秒たつと自動でスタート）", 20, new Color(1, 1, 1, 0.75f));
         }
 
         void DrawResultPrompt(GameHud hud)
@@ -539,9 +638,18 @@ namespace TsuriIto
                 GameSession.SubmitStatus.Sending => "サーバーに送信中…",
                 GameSession.SubmitStatus.Sent => "スコアをサーバーに送りました",
                 GameSession.SubmitStatus.Saved => "スコアはこの端末に保存しました（あとでまとめて送ります）",
+                GameSession.SubmitStatus.Rejected => "この回のスコアはサーバーに保存されませんでした（中止された回など）",
                 _ => "",
             };
             hud.Outlined(new Rect(0, H - 46, W, 30), status, 18, new Color(1, 1, 1, 0.8f));
+            // 展示：サーバーが決めた順位・トロフィー（round_saved）
+            var saved = StationMode ? St.LastSaved : null;
+            if (saved != null && saved.roundId == playedRoundId && saved.results != null && saved.results.Count > 0)
+            {
+                string Trophy(string t) => t == "gold" ? "<color=#d4a000>金</color>" : t == "silver" ? "<color=#9a9a9a>銀</color>" : t == "bronze" ? "<color=#a0522d>銅</color>" : "";
+                var line = string.Join("    ", saved.results.Take(4).Select(r => $"{r.rank}位 {r.displayName} {(string.IsNullOrEmpty(r.trophy) ? "" : Trophy(r.trophy) + "トロフィー")}"));
+                GUI.Label(new Rect(0, H - 136, W, 34), line, new GUIStyle(label) { fontSize = 22, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } });
+            }
         }
 
         void DrawThanks(GameHud hud)

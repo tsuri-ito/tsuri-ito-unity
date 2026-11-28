@@ -1,4 +1,55 @@
-# 外部サーバーとの連携（受け皿）
+# 外部サーバーとの連携
+
+> **展示の API（turi-ito-api）につなぐ場合は、まず「0. 展示の API（ステーション）」を読む。** 1〜6 章はサーバーを差し替えるための受け皿（`IScoreServer`）の説明。
+
+## 0. 展示の API（ステーション）
+
+turi-ito-api の「ゲームPC向けプロトコル早見表」/ `docs/game/ゲームAPI.md` / `docs/game/つなぎ込み手順.md` に合わせて実装した（`Assets/Scripts/TsuriIto/Server/StationClient.cs`）。
+サンプル（`docs/game/unity`）は NativeWebSocket と Newtonsoft.Json を使うが、追加の依存を入れないよう .NET の `ClientWebSocket` と `JsonUtility` で同じことをしている。
+
+### 設定（station.json）
+
+`~/Library/Application Support/DefaultCompany/TsuriIto/station.json`（`Application.persistentDataPath`）。起動引数 `-station-config <path>` で別の場所も使える。**リポジトリ・ビルドには入れない**（`.gitignore` 済み）。
+
+```json
+{ "wsBaseUrl": "wss://<API のホスト>", "apiBaseUrl": "", "stationKey": "shooting-pc1", "token": "<ステーショントークン>" }
+```
+
+- **ファイルが無ければ、サーバーなし（クライアントだけ）で動く**（エラーにしない）。タイトルの左上に「サーバーなし」と小さく出る
+- 中身がおかしいとき（ws:// で始まらない・key や token が空）は、タイトルの左上に理由を小さく出し、サーバーなしで動く
+- `apiBaseUrl` が空なら `wsBaseUrl` から作る（ws→http / wss→https）
+
+### 接続
+
+- `{wsBaseUrl}/api/v1/stations/{key}/ws?token=...` に WebSocket でつなぐ。30 秒ごとに `ping`。切れたら 1 → 2 → 4 … 30 秒で再接続し、`hello` で状態を作り直す
+- 受け取る: `hello` / `player_joined` / `player_left` / `round_started` / `round_aborted` / `round_saved` / `error` / `pong`（知らない type は無視）
+
+### 画面の流れとの対応
+
+| 画面 | 展示の API があるとき |
+|---|---|
+| タイトル | 今日のランキング（`GET /api/v1/games/{gameKey}/ranking?scope=daily&limit=5`、タイトルに来るたびに 1 回）と、受付中の参加者（`hello` / `player_joined`）。左上に接続の状態 |
+| じゅんび中 | 係がカードを読んで参加者が入るのを待つ。参加者の先頭 2 人が 1P・2P（銃は 2 丁。3 人目以降は「今回プレイできません」= 点数を送らない） |
+| 1P の銃合わせのあと | 参加者が 2 人以上なら対戦（2P の銃合わせへ）、1 人ならひとり（1 丁 / 二丁拳銃を選ぶ）。モード選択の画面は出ない |
+| あそびかた | 引き金を引いても、係が「開始」（`round_started`）するまでは「係の人がスタートするのを待っています」。届いたらゲーム開始（`round_started` の players の順に 1P・2P） |
+| リザルト | `round_result` を送る（`roundId` は `round_started` のもの、`scores` は遊んだ人の `userId` と最終スコア（二丁拳銃は半分）、`meta` は `{"fish": {魚の種類: 匹数}, "catches": n, "mode": "solo"/"dual"/"versus"}`）。`round_saved` が来るまで 5 秒ごとに再送（冪等）。届いた順位・トロフィーをリザルトの下に出す |
+| 中止 | どの画面でも `round_aborted` を受けたら「係の人がこの回を中止しました」と出してタイトルへ。点数は送らない |
+
+- 送った結果が 10 秒たっても保存されない（つながっていない・返事が無い）ときは、端末の送信待ち（4 章）にも残す。サーバーが拒否した（`error` を返した）ものは残さない（送り直しても通らないため）
+- 係員は「あそびかた」で Space を押せば、`round_started` を待たずに始められる（その場合、点数はサーバーに送られない）
+- ゲームの長さは 30 秒（サーバーは長さを持たない）
+
+### まだやっていないこと
+
+- アプリを途中で再起動したときの、プレイ中（`hello.round.status == "playing"`）からの再開（`startedAt` から残り時間を計算する）。今は、再起動後はタイトルからやり直しになる
+- `round_saved` を取り逃したときの `GET /api/v1/rounds/{roundId}/ranking` での取り直し（同じ `round_result` の再送で `round_saved` が返るので、アプリを閉じなければ取り逃さない）
+- 3 人以上のときの 3〜4 丁目の銃
+
+### 試し方（API なし）
+
+テスト用のモック（WebSocket と ランキング API）を Python で書いて確かめた: `hello` → 参加者 2 人 → 引き金で進む → あそびかたで開始待ち → `round_started` → ゲーム → `round_result`（サーバーの `roundId`・`userId`・`meta`）→ `round_saved` → 順位・トロフィーの表示。
+本物の API で試すときは、turi-ito-api の `scripts/station-sim.mjs` ではなく、このゲーム自体をつなぎ、スタッフ画面（`/attendant`）でカードを読んで「締め切って開始」する。
+
 
 ゲームは、外部のサーバーと次の 2 つをやりとりする予定。**プロトコルと API はまだ決まっていない**ので、今は受け皿だけ用意している。
 

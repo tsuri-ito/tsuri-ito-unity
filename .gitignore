@@ -17,3 +17,6 @@
 .vscode/
 .idea/
 .DS_Store
+
+# 展示 API の設定（トークンを含む。リポジトリに入れない）
+station.json

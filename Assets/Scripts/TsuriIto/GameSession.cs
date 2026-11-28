@@ -31,6 +31,10 @@ namespace TsuriIto
         public LanClient Client { get; private set; }
         public GameHud Hud { get; private set; }
         public GameAudio Audio { get; private set; }
+        /// <summary>展示の API へのつなぎ（station.json が無ければ Configured = false）</summary>
+        public StationClient Station { get; private set; }
+        /// <summary>ステーションの回で遊んでいるときの roundId（結果をこの回として送る）。それ以外は null</summary>
+        public string StationRoundId;
         /// <summary>リザルトで捕まえた魚を山積みにする</summary>
         public ResultPile Pile { get; private set; }
 
@@ -96,6 +100,9 @@ namespace TsuriIto
             Hud = gameObject.AddComponent<GameHud>();
             Hud.Session = this;
             gameObject.AddComponent<DevTools>().Session = this;
+            // 展示の API（station.json があるときだけ。無ければクライアントだけで動く）
+            Station = gameObject.AddComponent<StationClient>();
+            if (Station.Configured) ScoreServer.Current = new StationScoreServer(Station);
             gameObject.AddComponent<AttractionFlow>().Session = this;
             // 起動引数 -resendoutbox：送信待ちの結果を一括送信する
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-resendoutbox") >= 0)
@@ -185,7 +192,7 @@ namespace TsuriIto
         /// <summary>ラウンドを始めたとき：遊ぶ人の名前をサーバーに聞く</summary>
         void OnLocalRoundStarted()
         {
-            roundId = System.Guid.NewGuid().ToString("N").Substring(0, 12);
+            roundId = !string.IsNullOrEmpty(StationRoundId) ? StationRoundId : System.Guid.NewGuid().ToString("N").Substring(0, 12);
             roundStartedUtc = System.DateTime.UtcNow;
             foreach (var t in speciesTally) System.Array.Clear(t, 0, t.Length);
             serverIds[0] = serverIds[1] = "";
@@ -259,14 +266,16 @@ namespace TsuriIto
             server.SubmitResult(result, (ok, error) =>
             {
                 if (ok) { SubmitState = SubmitStatus.Sent; return; }
-                // 送れなかったら端末に残す（オフラインの実装は自分で保存している）
-                if (!(server is OfflineScoreServer)) ScoreOutbox.Save(result);
-                SubmitState = SubmitStatus.Saved;
+                // 送れなかったら端末に残す（オフラインの実装は自分で保存している）。
+                // 「final:」はサーバーが拒否したもの（中止された回など）。送り直しても通らないので残さない
+                bool final = error != null && error.StartsWith("final:");
+                if (!(server is OfflineScoreServer) && !final) ScoreOutbox.Save(result);
+                SubmitState = final ? SubmitStatus.Rejected : SubmitStatus.Saved;
                 Debug.LogWarning("[ScoreServer] 送れませんでした: " + error);
             });
         }
 
-        public enum SubmitStatus { None, Sending, Sent, Saved }
+        public enum SubmitStatus { None, Sending, Sent, Saved, Rejected }
         /// <summary>このラウンドの結果を送れたか（Saved = 送れず、端末の送信待ちに保存した）</summary>
         public SubmitStatus SubmitState { get; private set; }
 
@@ -276,6 +285,7 @@ namespace TsuriIto
         public void BackToTitle()
         {
             Cleanup();
+            StationRoundId = null;   // ステーションの回はここで終わり（ゲームを始めるときの Cleanup では消さない）
             Mode = SessionMode.Title;
         }
 

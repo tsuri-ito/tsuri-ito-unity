@@ -49,13 +49,13 @@ namespace TsuriIto
                 SpawnWeight = 0, DepthRange = new Vector2(-4.2f, 5f), Wiggle = 0.25f, Pattern = FishPattern.Iwashi, SchoolSize = 10,
                 Top = new Color(0.22f, 0.38f, 0.58f), Belly = new Color(0.90f, 0.93f, 0.96f), Accent = new Color(0.10f, 0.14f, 0.22f) },
             // ゴミ：ふだんの出方（SpawnWeight）では出ず、GameSimulation が上から落とす。とってしまうと一律 -300 点
-            new FishSpecies { Id = 6, Key = "boot", Name = "ボロボロの長靴", Hp = 1, Points = Balance.JunkPoints, Speed = 0.35f, Length = 2.5f, Aspect = 0.95f,
+            new FishSpecies { Id = 6, Key = "boot", Name = "ボロボロの長靴", Hp = 1, Points = Balance.JunkPoints, Speed = 0.35f, Length = 1.25f, Aspect = 0.95f,
                 SpawnWeight = 0, Wiggle = 0.15f, Pattern = FishPattern.Boot,
                 Top = new Color(0.26f, 0.32f, 0.22f), Belly = new Color(0.16f, 0.18f, 0.14f), Accent = new Color(0.55f, 0.42f, 0.28f) },
-            new FishSpecies { Id = 7, Key = "can", Name = "ボロボロの空き缶", Hp = 1, Points = Balance.JunkPoints, Speed = 0.35f, Length = 1.5f, Aspect = 1.35f,
+            new FishSpecies { Id = 7, Key = "can", Name = "ボロボロの空き缶", Hp = 1, Points = Balance.JunkPoints, Speed = 0.35f, Length = 0.75f, Aspect = 1.35f,
                 SpawnWeight = 0, Wiggle = 0.15f, Pattern = FishPattern.Can,
                 Top = new Color(0.72f, 0.74f, 0.76f), Belly = new Color(0.50f, 0.52f, 0.55f), Accent = new Color(0.72f, 0.20f, 0.16f) },
-            new FishSpecies { Id = 8, Key = "bottle", Name = "割れたビン", Hp = 1, Points = Balance.JunkPoints, Speed = 0.35f, Length = 2.3f, Aspect = 0.42f,
+            new FishSpecies { Id = 8, Key = "bottle", Name = "割れたビン", Hp = 1, Points = Balance.JunkPoints, Speed = 0.35f, Length = 1.15f, Aspect = 0.42f,
                 SpawnWeight = 0, Wiggle = 0.15f, Pattern = FishPattern.Bottle,
                 Top = new Color(0.30f, 0.55f, 0.32f), Belly = new Color(0.18f, 0.36f, 0.22f), Accent = new Color(0.85f, 0.80f, 0.62f) },
         };
