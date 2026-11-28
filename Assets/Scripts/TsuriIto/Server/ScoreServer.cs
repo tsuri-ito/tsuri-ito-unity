@@ -97,26 +97,74 @@ namespace TsuriIto.Server
     {
         public string Name => "オフライン（サーバー未接続）";
 
-        /// <summary>送信待ちの JSON を置くフォルダ</summary>
-        public static string OutboxDir => Path.Combine(Application.persistentDataPath, "score_outbox");
+        public static string OutboxDir => ScoreOutbox.Dir;
 
         public void RequestPlayers(int count, Action<ServerPlayer[]> done) => done?.Invoke(null);
 
         public void SubmitResult(RoundResult result, Action<bool, string> done)
         {
+            bool saved = ScoreOutbox.Save(result);
+            done?.Invoke(false, saved ? "サーバー未接続（結果は端末に保存しました）" : "保存できませんでした");
+        }
+    }
+
+    /// <summary>
+    /// 送信待ちの結果（送れなかったもの）。端末に 1 ラウンド 1 ファイルの JSON で置いておき、あとで一括送信する。
+    /// 一括送信: デベロッパーツールの「送信待ちを一括送信」、または起動引数 -resendoutbox
+    /// </summary>
+    public static class ScoreOutbox
+    {
+        public static string Dir => Path.Combine(Application.persistentDataPath, "score_outbox");
+
+        public static int Count
+        {
+            get { try { return Directory.Exists(Dir) ? Directory.GetFiles(Dir, "*.json").Length : 0; } catch { return 0; } }
+        }
+
+        /// <summary>送れなかった結果を保存する（同じ roundId は上書き）</summary>
+        public static bool Save(RoundResult result)
+        {
             try
             {
-                Directory.CreateDirectory(OutboxDir);
-                string path = Path.Combine(OutboxDir, $"{result.endedAt.Replace(":", "").Replace("-", "")}_{result.roundId}.json");
+                Directory.CreateDirectory(Dir);
+                string path = Path.Combine(Dir, $"{result.endedAt.Replace(":", "").Replace("-", "")}_{result.roundId}.json");
                 File.WriteAllText(path, JsonUtility.ToJson(result, true));
-                Debug.Log($"[ScoreServer] サーバー未接続のため保存しました: {path}");
-                done?.Invoke(false, "サーバー未接続（結果は端末に保存しました）");
+                Debug.Log($"[ScoreServer] 送信待ちに保存しました: {path}");
+                return true;
             }
             catch (Exception e)
             {
                 Debug.LogWarning("[ScoreServer] 保存できませんでした: " + e.Message);
-                done?.Invoke(false, e.Message);
+                return false;
             }
+        }
+
+        /// <summary>
+        /// 送信待ちを 1 件ずつ順に送り、送れたものは消す。終わったら done(送れた数, 送れなかった数)。
+        /// サーバーが OfflineScoreServer のときは何もしない（done(0, 件数)）
+        /// </summary>
+        public static void ResendAll(IScoreServer server, Action<int, int> done)
+        {
+            string[] files;
+            try { files = Directory.Exists(Dir) ? Directory.GetFiles(Dir, "*.json") : Array.Empty<string>(); }
+            catch { files = Array.Empty<string>(); }
+            if (server == null || server is OfflineScoreServer) { done?.Invoke(0, files.Length); return; }
+            int ok = 0, ng = 0;
+            void Next(int i)
+            {
+                if (i >= files.Length) { Debug.Log($"[ScoreServer] 一括送信: 送れた {ok} 件、送れなかった {ng} 件"); done?.Invoke(ok, ng); return; }
+                RoundResult r = null;
+                try { r = JsonUtility.FromJson<RoundResult>(File.ReadAllText(files[i])); } catch { }
+                if (r == null) { ng++; Next(i + 1); return; }
+                // 送信待ちから送るときは、保存し直さない（失敗したらファイルを残すだけ）
+                server.SubmitResult(r, (sent, error) =>
+                {
+                    if (sent) { ok++; try { File.Delete(files[i]); } catch { } }
+                    else ng++;
+                    Next(i + 1);
+                });
+            }
+            Next(0);
         }
     }
 
@@ -141,7 +189,6 @@ namespace TsuriIto.Server
 
         public void SubmitResult(RoundResult result, Action<bool, string> done)
         {
-            new OfflineScoreServer().SubmitResult(result, null);
             Debug.Log("[ScoreServer] 仮サーバーへ送信: " + JsonUtility.ToJson(result));
             done?.Invoke(true, null);
         }

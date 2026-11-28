@@ -161,7 +161,7 @@ namespace TsuriIto
             {
                 var mp = mouse.position.ReadValue();
                 var guiPos = new Vector2(mp.x, Screen.height - mp.y) / Scale;
-                MenuOpen = Session.Mode == SessionMode.Title || panels.Any(r => r.Contains(guiPos));
+                MenuOpen = Session.Mode == SessionMode.Title || panels.Any(r => r.Contains(guiPos)) || (AttractionFlow.Active && Session.State?.Phase == GamePhase.Result);
                 if (MenuOpen && mouse.leftButton.wasPressedThisFrame) Session.Audio?.Play(Session.Audio.Click, 0.6f);
             }
             if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame && Session.Mode != SessionMode.Title && !DevTools.IsOpen) Session.BackToTitle();
@@ -214,7 +214,10 @@ namespace TsuriIto
             if (DevTools.IsOpen) { DrawControllerStatus(); return; }   // 銃モデルが隠れないよう、ゲームの表示は消す
             switch (Session.Mode)
             {
-                case SessionMode.Title: if (versusSetup) DrawVersusSetup(); else DrawTitle(); break;
+                case SessionMode.Title:
+                    // ふだんはアトラクションの流れ（AttractionFlow）がタイトルを描く。係員用メニューのときだけ、いつものメニュー
+                    if (AttractionFlow.StaffMenu) { if (versusSetup) DrawVersusSetup(); else DrawTitle(); }
+                    break;
                 case SessionMode.Client when Session.Client.PlayerId < 0: DrawRoomList(); break;
                 default:
                     if (s != null) DrawGame(s);
@@ -244,7 +247,7 @@ namespace TsuriIto
             DrawControllerStatus();
         }
 
-        void Outlined(Rect r, string text, int size, Color color)
+        public void Outlined(Rect r, string text, int size, Color color)
         {
             var st = new GUIStyle(big) { fontSize = size };
             st.normal.textColor = new Color(Ink.r, Ink.g, Ink.b, color.a);
@@ -435,7 +438,7 @@ namespace TsuriIto
             if (s.Phase == GamePhase.Result && phaseTime > 1.8f)   // 「しゅうりょう!」を見せてから
             {
                 var ranked = s.Players.OrderByDescending(p => p.Score).ToList();
-                float h = 150 + ranked.Count * 110 + 110 + (Session.Versus ? 50 : 0);
+                float h = 150 + ranked.Count * 110 + (AttractionFlow.Active ? 20 : 110) + (Session.Versus ? 50 : 0);
                 var inner = Panel(new Rect(W * 0.5f - 330, Mathf.Max(90, (H - h) * 0.5f), 660, h));
                 GUILayout.BeginArea(inner);
                 GUILayout.Label("<b>けっか</b>", new GUIStyle(label) { fontSize = 40, alignment = TextAnchor.MiddleCenter });
@@ -480,29 +483,20 @@ namespace TsuriIto
                     GUILayout.Space(8);
                 }
                 GUILayout.FlexibleSpace();
-                if (isHost) { if (GUILayout.Button("もう一回", button, GUILayout.Height(50))) Session.HostStartRound(); }
-                else GUILayout.Label("ホストの「もう一回」を待っています", label);
-                if (GUILayout.Button("タイトルへ", button, GUILayout.Height(40))) Session.BackToTitle();
+                if (AttractionFlow.Active) { }   // アトラクションでは引き金で次へ（AttractionFlow が案内する）
+                else
+                {
+                    if (isHost) { if (GUILayout.Button("もう一回", button, GUILayout.Height(50))) Session.HostStartRound(); }
+                    else GUILayout.Label("ホストの「もう一回」を待っています", label);
+                    if (GUILayout.Button("タイトルへ", button, GUILayout.Height(40))) Session.BackToTitle();
+                }
                 GUILayout.EndArea();
             }
 
             if (Session.Mode == SessionMode.Client && !Session.Client.Connected)
                 Outlined(new Rect(0, H * 0.5f - 30, W, 60), "ホストとの通信が切れています…（Esc でタイトルへ）", 30, new Color(1f, 0.6f, 0.6f));
 
-            // 魚の点数表（左下）
-            if (s.Phase != GamePhase.Result)
-            {
-                var legend = Panel(new Rect(16, H - 16 - (32 + FishSpecies.All.Length * 30), 330, 32 + FishSpecies.All.Length * 30));
-                for (int k = 0; k < FishSpecies.All.Length; k++)
-                {
-                    var f = FishSpecies.All[k];
-                    var tex = CardboardArt.FishTextures(f)[0];
-                    float iy = legend.y + k * 30;
-                    float iw = 52, ih = Mathf.Min(28, iw * tex.height / tex.width);
-                    GUI.DrawTexture(new Rect(legend.x, iy + (28 - ih) * 0.5f, iw, ih), tex, ScaleMode.ScaleToFit);
-                    GUI.Label(new Rect(legend.x + 60, iy + 2, 240, 28), $"{f.Name}  <b>{f.Points}</b>点{(f.Hp > 1 ? $"（{f.Hp}発）" : "")}", small);
-                }
-            }
+            // 魚の点数表はゲーム中は出さない（説明画面などで DrawFishLegend を使う）
         }
 
         // ---------------------------------------------------------------- 演出
@@ -637,6 +631,23 @@ namespace TsuriIto
                     var r = i == 0 ? new Rect(350, H - 120, 440, 60) : new Rect(W - 470, H - 120, 440, 60);
                     Outlined(r, $"{Tag(i)} コンボ x{Balance.ComboMultiplier[p.Combo]:0.0}!", Mathf.RoundToInt(36 * pulse), PColor(i));
                 }
+        }
+
+        /// <summary>魚の点数表（絵・名前・点数）。説明画面などで使う</summary>
+        public void DrawFishLegend(Rect r)
+        {
+            Styles();
+            var legend = Panel(r);
+            float row = Mathf.Min(34f, legend.height / FishSpecies.All.Length);
+            for (int k = 0; k < FishSpecies.All.Length; k++)
+            {
+                var f = FishSpecies.All[k];
+                var tex = CardboardArt.FishTextures(f)[0];
+                float iy = legend.y + k * row;
+                float iw = 60, ih = Mathf.Min(row - 4, iw * tex.height / tex.width);
+                GUI.DrawTexture(new Rect(legend.x, iy + (row - ih) * 0.5f, iw, ih), tex, ScaleMode.ScaleToFit);
+                GUI.Label(new Rect(legend.x + 70, iy + 2, legend.width - 70, row), $"{f.Name}  <b>{f.Points}</b>点{(f.Hp > 1 ? $"（{f.Hp}発）" : "")}", label);
+            }
         }
 
         void DrawControllerStatus()

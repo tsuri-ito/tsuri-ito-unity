@@ -68,8 +68,8 @@ namespace TsuriIto
     public static class Balance
     {
         public static float RoundSeconds = 30f;   // 自動テスト（-shortround）で短くできるよう static
-        public const int MaxFish = 12;
-        public const float SpawnInterval = 0.7f;
+        public const int MaxFish = 14;          // 画面にいる魚の上限（ふつうの段階）
+        public const float SpawnInterval = 0.58f;
         public const float NetSpeed = 26f;
         public const float NetMaxDistance = 34f;
         public const float NetRadius = 0.9f;          // 網の当たり判定の半径（m）
@@ -86,7 +86,7 @@ namespace TsuriIto
         public const float StormFrom = 10f / 30f;
         /// <summary>イワシが去り、マグロが出る（ここまでマグロは出ない）</summary>
         public const float FinaleFrom = 18f / 30f;
-        public const int CalmMaxFish = 5;
+        public const int CalmMaxFish = 6;
         public const float CalmSpawnSlowdown = 2.2f;
         /// <summary>イワシの大群のときの、画面にいるイワシの上限</summary>
         public const int StormMaxFish = 200;

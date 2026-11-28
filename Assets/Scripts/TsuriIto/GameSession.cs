@@ -91,6 +91,10 @@ namespace TsuriIto
             Hud = gameObject.AddComponent<GameHud>();
             Hud.Session = this;
             gameObject.AddComponent<DevTools>().Session = this;
+            gameObject.AddComponent<AttractionFlow>().Session = this;
+            // 起動引数 -resendoutbox：送信待ちの結果を一括送信する
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-resendoutbox") >= 0)
+                ScoreOutbox.ResendAll(ScoreServer.Current, (ok, ng) => Debug.Log($"[ScoreServer] -resendoutbox: 送れた {ok} 件、残り {ng} 件"));
 
         }
 
@@ -168,6 +172,11 @@ namespace TsuriIto
         readonly int[][] speciesTally = { new int[FishSpecies.All.Length], new int[FishSpecies.All.Length] };
         bool resultSent;
 
+        /// <summary>アトラクションの流れで、先にサーバーから受け取った参加者（1P, 2P の順）。あればラウンドの始めに聞き直さない</summary>
+        ServerPlayer[] presetParticipants;
+        public void SetParticipants(ServerPlayer[] players) => presetParticipants = players;
+        public void ClearParticipants() => presetParticipants = null;
+
         /// <summary>ラウンドを始めたとき：遊ぶ人の名前をサーバーに聞く</summary>
         void OnLocalRoundStarted()
         {
@@ -176,8 +185,20 @@ namespace TsuriIto
             foreach (var t in speciesTally) System.Array.Clear(t, 0, t.Length);
             serverIds[0] = serverIds[1] = "";
             resultSent = false;
+            SubmitState = SubmitStatus.None;
 
             int count = Versus ? 2 : 1;
+            if (presetParticipants != null)
+            {
+                for (int i = 0; i < count && i < presetParticipants.Length; i++)
+                {
+                    var p = presetParticipants[i];
+                    if (p == null || string.IsNullOrWhiteSpace(p.name)) continue;
+                    Sim.AddPlayer((byte)i, p.name.Trim());
+                    serverIds[i] = p.id ?? "";
+                }
+                return;
+            }
             int seq = ++serverRequestSeq;
             var sim = Sim;
             ScoreServer.Current.RequestPlayers(count, players =>
@@ -225,12 +246,20 @@ namespace TsuriIto
             };
             LastResult = result;
             var server = ScoreServer.Current;
+            SubmitState = SubmitStatus.Sending;
             server.SubmitResult(result, (ok, error) =>
             {
-                if (ok) Hud.Toast("結果をサーバーに送りました");
-                else if (!(server is OfflineScoreServer)) Hud.Toast("結果を送れませんでした: " + error);
+                if (ok) { SubmitState = SubmitStatus.Sent; return; }
+                // 送れなかったら端末に残す（オフラインの実装は自分で保存している）
+                if (!(server is OfflineScoreServer)) ScoreOutbox.Save(result);
+                SubmitState = SubmitStatus.Saved;
+                Debug.LogWarning("[ScoreServer] 送れませんでした: " + error);
             });
         }
+
+        public enum SubmitStatus { None, Sending, Sent, Saved }
+        /// <summary>このラウンドの結果を送れたか（Saved = 送れず、端末の送信待ちに保存した）</summary>
+        public SubmitStatus SubmitState { get; private set; }
 
         /// <summary>最後に送った（送ろうとした）結果。確認・テスト用</summary>
         public RoundResult LastResult { get; private set; }

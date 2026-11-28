@@ -437,6 +437,17 @@ namespace TsuriIto
                 }
             }
 
+            // ---- サーバーの送信待ち（送れなかった結果）
+            int outbox = TsuriIto.Server.ScoreOutbox.Count;
+            if (outbox > 0)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label($"送信待ちの結果 {outbox} 件（{TsuriIto.Server.ScoreServer.Current.Name}）", small);
+                if (GUILayout.Button("一括送信", btn, GUILayout.Width(110)))
+                    TsuriIto.Server.ScoreOutbox.ResendAll(TsuriIto.Server.ScoreServer.Current, (ok, ng) => Session.Hud.Toast($"一括送信: 送れた {ok} 件 / 残り {ng} 件"));
+                GUILayout.EndHorizontal();
+            }
+
             // ---- キャリブレーション
             GUILayout.Space(10);
             GUILayout.Label("右のモデルが、手元の銃と<b>同じ向き・同じ回り方</b>をすれば OK。ずれていたら↓", text);

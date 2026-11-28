@@ -1,0 +1,474 @@
+using System.Collections.Generic;
+using System.Linq;
+using GunController;
+using TsuriIto.Server;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace TsuriIto
+{
+    /// <summary>
+    /// アトラクションとしての画面の流れ。毎回ちがう人が遊ぶ前提で、1 回遊んだら必ずタイトルに戻る。
+    ///
+    ///   タイトル（引き金でスタート。引いた銃が 1P）
+    ///   → サーバーと通信中（次の参加者の名前を受け取る）
+    ///   → 1P のキャリブレーション（真ん中の的を狙って引き金 = 初期値を確定）
+    ///   → モード選択（1P の照準で選んで引き金）
+    ///   → 2P のキャリブレーション（ふたり対戦のときだけ。2 人目が自分の銃で的を狙って引き金）
+    ///   → 遊び方の説明（引き金でスタート）
+    ///   → ゲーム → リザルト（最低 3 秒。そのあいだに結果をサーバーへ。全員が引き金を引いたら次へ）
+    ///   → ありがとう → タイトル
+    ///
+    /// どの画面も、キーボードの Space / Enter（とマウスのクリック）でも進める（銃がうまく動かないときの係員用）。
+    /// タイトルで Tab を押すと、係員用のメニュー（LAN 対戦・二丁拳銃・名前の入力など）を開ける。
+    /// </summary>
+    public class AttractionFlow : MonoBehaviour
+    {
+        public enum Step { Title, Server, Calib1, Mode, Calib2, Explain, Game, Result, Thanks, Staff }
+
+        public GameSession Session;
+        public Step Current { get; private set; } = Step.Title;
+        float stepTime;
+        /// <summary>係員用メニューを開いている（タイトルの画面を GameHud のいつものメニューにする）</summary>
+        public static bool StaffMenu { get; private set; }
+        /// <summary>アトラクションの流れの画面を出している（GameHud はタイトル・リザルトのボタンを出さない）</summary>
+        public static bool Active { get; private set; } = true;
+        public static AttractionFlow I { get; private set; }
+
+        // 参加者（サーバーから。足りなければ「プレイヤー1」「プレイヤー2」）
+        readonly ServerPlayer[] participants = new ServerPlayer[2];
+        bool versus;
+        bool serverReplied;
+        int requestSeq;
+        // リザルトで引き金を引いた人
+        readonly bool[] confirmed = new bool[2];
+        readonly List<(int id, string name, int score)> thanks = new List<(int, string, int)>();
+        // ボタンのイベント（このフレームに押された銃）
+        readonly List<int> pressedGuns = new List<int>();
+        int hovered = -1;   // モード選択で照準が乗っているボタン（0 = ひとり、1 = ふたり）
+        string calibFlash;
+        float calibFlashT;
+
+        // 時間（秒）
+        const float ServerMinSeconds = 1.5f, ServerTimeout = 6f;
+        const float ExplainMinSeconds = 2f, ExplainAutoStart = 20f;
+        const float ResultMinSeconds = 3f, ResultAutoNext = 45f;
+        const float ThanksSeconds = 5f;
+
+        void Awake() => I = this;
+
+        void Start()
+        {
+            Session.Aim.Receiver.ButtonEvent += e => { if (e.Pressed) pressedGuns.Add(e.GunId); };
+            GoTitle();
+        }
+
+        // ---------------------------------------------------------------- 進み方
+        void Go(Step s) { Current = s; stepTime = 0; hovered = -1; if (s != Step.Mode) debugChoice = -1; }
+
+        void GoTitle()
+        {
+            StaffMenu = false;
+            if (Session.Mode != SessionMode.Title) Session.BackToTitle();
+            participants[0] = participants[1] = null;
+            versus = false;
+            Session.Aim2.ForgetGun();   // 2P は毎回決め直す
+            Session.ClearParticipants();
+            Active = true;
+            Go(Step.Title);
+        }
+
+        void Update()
+        {
+            stepTime += Time.deltaTime;
+            calibFlashT -= Time.deltaTime;
+            var kb = Keyboard.current;
+            bool keyNext = kb != null && (kb.spaceKey.wasPressedThisFrame || kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame);
+            keyNext |= debugNext; debugNext = false;
+            var presses = new List<int>(pressedGuns);
+            pressedGuns.Clear();
+
+            // 係員用メニュー（タイトルで Tab）。メニューからゲームを始めたら、流れは止めておく
+            if (Current == Step.Title && kb != null && kb.tabKey.wasPressedThisFrame) { StaffMenu = !StaffMenu; Active = !StaffMenu; }
+            if (StaffMenu)
+            {
+                if (Session.Mode != SessionMode.Title && Current != Step.Staff) Go(Step.Staff);
+                if (Current == Step.Staff && Session.Mode == SessionMode.Title) { StaffMenu = false; GoTitle(); }
+                return;
+            }
+
+            // 流れの外から（係員・自動テスト）ゲームが始められたら、流れは脇に寄る。タイトルに戻ったら最初から
+            if (Current == Step.Staff) { if (Session.Mode == SessionMode.Title) GoTitle(); return; }
+            if (Current != Step.Game && Current != Step.Result && Current != Step.Thanks && Session.Mode != SessionMode.Title)
+            {
+                Active = false;
+                Go(Step.Staff);
+                return;
+            }
+            // ゲーム中に Esc などでタイトルに戻されたら、流れも最初から
+            if ((Current == Step.Game || Current == Step.Result) && Session.Mode == SessionMode.Title) { GoTitle(); return; }
+            if (DevTools.IsOpen) return;   // デベロッパーツールを触っているあいだは進めない
+
+            var aim1 = Session.Aim;
+            bool p1Pressed = presses.Contains(aim1.GunId) && aim1.UsingGun;
+            switch (Current)
+            {
+                case Step.Title:
+                    if (stepTime < 0.5f) break;
+                    if (presses.Count > 0)
+                    {
+                        // 引き金を引いた銃を 1P にする
+                        int g = presses[0];
+                        if (aim1.GunId != g) aim1.PickByClick(g);
+                        StartServer();
+                    }
+                    else if (keyNext || MouseClicked()) StartServer();
+                    break;
+
+                case Step.Server:
+                    if ((serverReplied && stepTime >= ServerMinSeconds) || stepTime >= ServerTimeout || (keyNext && stepTime > 0.3f)) Go(Step.Calib1);
+                    break;
+
+                case Step.Calib1:
+                    if (stepTime < 0.4f) break;
+                    if (p1Pressed || keyNext || (!aim1.UsingGun && MouseClicked()))
+                    {
+                        if (aim1.UsingGun) { aim1.SetZeroNow(); aim1.LedBlink(2); }
+                        Flash("OK!");
+                        Session.Audio.Play(Session.Audio.Combo, 0.9f);
+                        Go(Step.Mode);
+                    }
+                    break;
+
+                case Step.Mode:
+                    hovered = debugChoice >= 0 ? debugChoice : HoveredModeButton();
+                    if (stepTime < 0.5f) break;
+                    if (kb != null && kb.digit1Key.wasPressedThisFrame) hovered = 0;
+                    if (kb != null && kb.digit2Key.wasPressedThisFrame) hovered = 1;
+                    bool choose = (p1Pressed || keyNext || MouseClicked() || (kb != null && (kb.digit1Key.wasPressedThisFrame || kb.digit2Key.wasPressedThisFrame))) && hovered >= 0;
+                    if (choose)
+                    {
+                        versus = hovered == 1;
+                        Session.Audio.Play(Session.Audio.Sting, 0.7f, 1.2f);
+                        if (versus) { Session.Aim2.StartPicking(); Go(Step.Calib2); }
+                        else Go(Step.Explain);
+                    }
+                    break;
+
+                case Step.Calib2:
+                {
+                    var aim2 = Session.Aim2;
+                    if (aim2.UsingGun && !aim2.Picking && stepTime > 0.3f)
+                    {
+                        // 2 人目が引き金を引いた銃に決まった = そのとき的を狙っていた → 初期値を確定
+                        aim2.SetZeroNow(); aim2.LedBlink(2);
+                        Flash("OK!");
+                        Session.Audio.Play(Session.Audio.Combo, 0.9f, 1.15f);
+                        Go(Step.Explain);
+                    }
+                    else if (keyNext && stepTime > 0.4f)
+                    {
+                        // 2 丁目の銃が無い / 反応しないとき：係員がキーで進める（2P はマウスの右クリックで撃つ）
+                        aim2.CancelPicking();
+                        Go(Step.Explain);
+                    }
+                    break;
+                }
+
+                case Step.Explain:
+                    if (stepTime >= ExplainAutoStart || (stepTime >= ExplainMinSeconds && (AnyParticipantPressed(presses) || keyNext || MouseClicked())))
+                        StartGame();
+                    break;
+
+                case Step.Game:
+                    if (Session.State != null && Session.State.Phase == GamePhase.Result) { confirmed[0] = confirmed[1] = false; Go(Step.Result); }
+                    break;
+
+                case Step.Result:
+                {
+                    int n = versus ? 2 : 1;
+                    if (presses.Contains(aim1.GunId) && aim1.UsingGun) confirmed[0] = true;
+                    if (n > 1 && presses.Contains(Session.Aim2.GunId) && Session.Aim2.UsingGun) confirmed[1] = true;
+                    if (MouseClicked()) { confirmed[0] = true; }
+                    var mouse = Mouse.current;
+                    if (n > 1 && mouse != null && mouse.rightButton.wasPressedThisFrame) confirmed[1] = true;
+                    bool all = confirmed.Take(n).All(c => c);
+                    bool sendDone = Session.SubmitState != GameSession.SubmitStatus.Sending || stepTime > ResultMinSeconds + 5f;
+                    if ((stepTime >= ResultMinSeconds && all && sendDone) || keyNext && stepTime >= ResultMinSeconds || stepTime >= ResultAutoNext)
+                    {
+                        Session.Audio.Play(Session.Audio.Fanfare, 0.8f);
+                        // ありがとうの画面に出す名前と点数を覚えてから、海を空にする（前のゲームの表示を残さない）
+                        thanks.Clear();
+                        foreach (var pl in Session.State.Players.OrderBy(pl => pl.Id)) thanks.Add((pl.Id, pl.Name, pl.Score));
+                        Session.BackToTitle();
+                        Go(Step.Thanks);
+                    }
+                    break;
+                }
+
+                case Step.Thanks:
+                    if (stepTime >= ThanksSeconds || (keyNext && stepTime > 1f)) GoTitle();
+                    break;
+            }
+        }
+
+        // ---- 自動テスト用：係員のキー操作の代わり
+        bool debugNext;
+        int debugChoice = -1;
+        /// <summary>Space を押したのと同じ。choice = 0 / 1 ならモード選択でそれを選ぶ</summary>
+        public void DebugNext(int choice = -1) { debugNext = true; if (choice >= 0) debugChoice = choice; }
+
+        void Flash(string s) { calibFlash = s; calibFlashT = 0.8f; }
+
+        static bool MouseClicked()
+        {
+            var m = Mouse.current;
+            return m != null && m.leftButton.wasPressedThisFrame;
+        }
+
+        bool AnyParticipantPressed(List<int> presses)
+        {
+            if (presses.Contains(Session.Aim.GunId) && Session.Aim.UsingGun) return true;
+            return versus && presses.Contains(Session.Aim2.GunId) && Session.Aim2.UsingGun;
+        }
+
+        void StartServer()
+        {
+            Session.Audio.Play(Session.Audio.Whistle, 0.8f);
+            Go(Step.Server);
+            serverReplied = false;
+            int seq = ++requestSeq;
+            ScoreServer.Current.RequestPlayers(2, players =>
+            {
+                if (seq != requestSeq) return;
+                serverReplied = true;
+                if (players == null) return;
+                for (int i = 0; i < 2 && i < players.Length; i++)
+                    if (players[i] != null && !string.IsNullOrWhiteSpace(players[i].name)) participants[i] = players[i];
+            });
+        }
+
+        void StartGame()
+        {
+            var p = new ServerPlayer[versus ? 2 : 1];
+            for (int i = 0; i < p.Length; i++)
+                p[i] = participants[i] ?? new ServerPlayer { id = "", name = $"プレイヤー{i + 1}" };
+            Session.SetParticipants(p);
+            if (versus) Session.StartVersus(); else Session.StartSolo(false);
+            Go(Step.Game);
+        }
+
+        string NameOf(int i) => participants[i] != null ? participants[i].name : $"プレイヤー{i + 1}";
+
+        // ---------------------------------------------------------------- 画面
+        float Scale => Screen.height / 720f;
+        float W => Screen.width / Scale;
+        const float H = 720f;
+        GUIStyle panel, label, small;
+        Texture2D boardTex, white, ring, dot;
+
+        void Styles()
+        {
+            if (panel != null) return;
+            white = Texture2D.whiteTexture;
+            boardTex = new Texture2D(1, 1); boardTex.SetPixel(0, 0, new Color(0.80f, 0.63f, 0.42f, 0.95f)); boardTex.Apply();
+            panel = new GUIStyle { normal = { background = boardTex }, padding = new RectOffset(20, 20, 16, 16) };
+            var ink = new Color(0.22f, 0.14f, 0.08f);
+            label = new GUIStyle { fontSize = 26, normal = { textColor = ink }, wordWrap = true, richText = true };
+            small = new GUIStyle(label) { fontSize = 20 };
+            ring = CardboardArt.Circle(new Color(1, 1, 1, 0.12f), new Color(1f, 0.3f, 0.2f), 0.14f);
+            dot = CardboardArt.Circle(new Color(1f, 0.3f, 0.2f), Color.white, 0.3f);
+        }
+
+        void OnGUI()
+        {
+            if (StaffMenu || DevTools.IsOpen) return;
+            if (Current == Step.Game || Current == Step.Staff) return;   // ゲーム中は GameHud だけ
+            Styles();
+            GUI.depth = -5;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(Scale, Scale, 1));
+            var hud = Session.Hud;
+            switch (Current)
+            {
+                case Step.Title: DrawTitle(hud); break;
+                case Step.Server: DrawServer(hud); break;
+                case Step.Calib1: DrawCalib(hud, 0); break;
+                case Step.Mode: DrawMode(hud); break;
+                case Step.Calib2: DrawCalib(hud, 1); break;
+                case Step.Explain: DrawExplain(hud); break;
+                case Step.Result: DrawResultPrompt(hud); break;
+                case Step.Thanks: DrawThanks(hud); break;
+            }
+            if (calibFlashT > 0 && calibFlash != null)
+                hud.Outlined(new Rect(0, H * 0.5f - 60, W, 120), calibFlash, Mathf.RoundToInt(110 * (1.2f - calibFlashT * 0.3f)), new Color(1f, 0.95f, 0.4f, Mathf.Clamp01(calibFlashT * 2f)));
+        }
+
+        float Pulse(float speed = 4f) => 0.5f + 0.5f * Mathf.Sin(Time.time * speed);
+
+        void DrawTitle(GameHud hud)
+        {
+            float bob = Mathf.Sin(Time.time * 2f) * 6f;
+            hud.Outlined(new Rect(0, 120 + bob, W, 130), "マグロ銃 つりいと", 100, new Color(1f, 0.9f, 0.6f));
+            hud.Outlined(new Rect(0, 245, W, 44), "段ボールの海で、網を撃って魚をつかまえろ!", 30, Color.white);
+            float p = Pulse(5f);
+            hud.Outlined(new Rect(0, 430, W, 80), "引き金を引いてスタート!", Mathf.RoundToInt(52 + p * 8), Color.Lerp(Color.white, new Color(1f, 0.85f, 0.3f), p));
+            hud.Outlined(new Rect(0, H - 60, W, 30), "係員の方: Space / Enter でも進めます。Tab で係員用メニュー", 18, new Color(1, 1, 1, 0.6f));
+        }
+
+        void DrawServer(GameHud hud)
+        {
+            string dots = new string('・', 1 + (int)(Time.time * 3f) % 3);
+            hud.Outlined(new Rect(0, 200, W, 80), "じゅんび中" + dots, 56, Color.white);
+            var inner = new Rect(W * 0.5f - 300, 320, 600, 200);
+            GUI.Box(inner, GUIContent.none, panel);
+            GUILayout.BeginArea(new Rect(inner.x + 24, inner.y + 20, inner.width - 48, inner.height - 40));
+            GUILayout.Label($"サーバーと通信しています（{ScoreServer.Current.Name}）", small);
+            GUILayout.Space(10);
+            if (serverReplied && participants[0] != null)
+            {
+                GUILayout.Label("<b>次の参加者</b>", label);
+                for (int i = 0; i < 2; i++) if (participants[i] != null) GUILayout.Label($"{i + 1}P  <b>{participants[i].name}</b> さん", label);
+            }
+            else GUILayout.Label(serverReplied ? "参加者の情報はありません（名前なしで遊びます）" : "参加者の情報を受け取っています…", label);
+            GUILayout.EndArea();
+        }
+
+        void DrawCalib(GameHud hud, int who)
+        {
+            var aim = who == 0 ? Session.Aim : Session.Aim2;
+            var col = GameView.PlayerColors[who];
+            hud.Outlined(new Rect(0, 70, W, 60), who == 0 ? "銃の向きを合わせよう" : "2 人目の銃の向きを合わせよう", 46, Color.white);
+            string name = NameOf(who);
+            string howTo = who == 0 ? $"{name} さん: 画面のまんなかの的に銃を向けて、引き金を引いてね"
+                                    : $"{name} さん: 自分の銃をまんなかの的に向けて、引き金を引いてね";
+            hud.Outlined(new Rect(0, 520, W, 44), howTo, 30, col);
+            hud.Outlined(new Rect(0, 566, W, 34), "銃をまっすぐ構えて、止めてから引いてね", 22, Color.white);
+            // まんなかの的（どくんどくん）
+            float size = 170 + Pulse(5f) * 16;
+            var c = new Vector2(W * 0.5f, H * 0.5f - 20);
+            GUI.DrawTexture(new Rect(c.x - size / 2, c.y - size / 2, size, size), ring);
+            GUI.DrawTexture(new Rect(c.x - size * 0.12f, c.y - size * 0.12f, size * 0.24f, size * 0.24f), dot);
+            // 今の照準（1P の銃が決まっていれば）
+            if (who == 0 && aim.UsingGun) DrawReticle(aim, col);
+            if (who == 1 && !aim.UsingGun) hud.Outlined(new Rect(0, 610, W, 30), "（2 丁目の銃が無いときは、係員が Space で進めます。2P はマウスの右クリックで撃ちます）", 18, new Color(1, 1, 1, 0.7f));
+        }
+
+        void DrawReticle(AimInput aim, Color col)
+        {
+            var cam = Session.Stage.Cam;
+            var sp = cam.WorldToScreenPoint(cam.transform.position + aim.AimDirection.normalized * 6f);
+            if (sp.z <= 0) return;
+            var p = new Vector2(sp.x, Screen.height - sp.y) / Scale;
+            GUI.color = col;
+            GUI.DrawTexture(new Rect(p.x - 40, p.y - 40, 80, 80), ring);
+            GUI.color = Color.white;
+        }
+
+        Rect ModeButton(int i) => new Rect(i == 0 ? W * 0.5f - 470 : W * 0.5f + 50, 230, 420, 260);
+
+        int HoveredModeButton()
+        {
+            Vector2 p;
+            var aim = Session.Aim;
+            if (aim.UsingGun)
+            {
+                var cam = Session.Stage.Cam;
+                var sp = cam.WorldToScreenPoint(cam.transform.position + aim.AimDirection.normalized * 6f);
+                p = new Vector2(sp.x, Screen.height - sp.y) / Scale;
+                // 照準は左右どちらかに寄っていれば選べる（真ん中は「まだ選んでいない」）
+                return p.x < W * 0.5f - 40 ? 0 : p.x > W * 0.5f + 40 ? 1 : -1;
+            }
+            var m = Mouse.current;
+            if (m == null) return hovered;
+            var mp = m.position.ReadValue();
+            p = new Vector2(mp.x, Screen.height - mp.y) / Scale;
+            for (int i = 0; i < 2; i++) if (ModeButton(i).Contains(p)) return i;
+            return -1;
+        }
+
+        void DrawMode(GameHud hud)
+        {
+            hud.Outlined(new Rect(0, 80, W, 70), "あそびかたを選んでね", 54, Color.white);
+            hud.Outlined(new Rect(0, 150, W, 40), "銃を向けて、引き金で決定!", 28, new Color(1f, 0.9f, 0.6f));
+            string[] title = { "ひとりで遊ぶ", "ふたりで対戦" };
+            string[] sub = { "30 秒で何点とれるかな?", "2 丁の銃で点数を競おう!" };
+            for (int i = 0; i < 2; i++)
+            {
+                var r = ModeButton(i);
+                bool on = hovered == i;
+                float grow = on ? 1.08f + Pulse(8f) * 0.03f : 1f;
+                var rr = new Rect(r.center.x - r.width * grow / 2, r.center.y - r.height * grow / 2, r.width * grow, r.height * grow);
+                GUI.color = on ? new Color(1f, 0.75f, 0.35f) : new Color(1, 1, 1, 0.85f);
+                GUI.Box(rr, GUIContent.none, panel);
+                GUI.color = Color.white;
+                hud.Outlined(new Rect(rr.x, rr.y + rr.height * 0.25f, rr.width, 70), title[i], on ? 52 : 44, on ? Color.white : new Color(1f, 0.95f, 0.85f));
+                hud.Outlined(new Rect(rr.x, rr.y + rr.height * 0.6f, rr.width, 40), sub[i], 24, Color.white);
+            }
+            if (Session.Aim.UsingGun) DrawReticle(Session.Aim, GameView.PlayerColors[0]);
+            hud.Outlined(new Rect(0, H - 70, W, 30), "（係員の方: 1 / 2 キーでも選べます）", 18, new Color(1, 1, 1, 0.6f));
+        }
+
+        void DrawExplain(GameHud hud)
+        {
+            hud.Outlined(new Rect(0, 40, W, 60), "あそびかた", 50, Color.white);
+            var inner = new Rect(40, 110, W * 0.55f - 40, 470);
+            GUI.Box(inner, GUIContent.none, panel);
+            GUILayout.BeginArea(new Rect(inner.x + 24, inner.y + 18, inner.width - 48, inner.height - 36));
+            GUILayout.Label("<b>魚に銃を向けて、引き金を引くと網が飛ぶ!</b>", label);
+            GUILayout.Label("つかまえた魚の点数が入るよ。続けてつかまえるとコンボで点数アップ!", small);
+            GUILayout.Space(10);
+            GUILayout.Label("<b>30 秒のながれ</b>", label);
+            GUILayout.Label("・はじめは魚が少しずつ", small);
+            GUILayout.Label("・<b>イワシの大群</b>が来たら、どこを撃っても取れる!", small);
+            GUILayout.Label("・最後に<b>マグロ</b>が 2 匹! 3 発当てると 1000 点!", small);
+            GUILayout.Space(10);
+            GUILayout.Label("照準がずれたら: 銃を画面のまんなかに向けて、引き金を 1 秒長押し", small);
+            if (versus) GUILayout.Label($"<b>1P {NameOf(0)}</b> さんはオレンジ、<b>2P {NameOf(1)}</b> さんは水色の網だよ", small);
+            GUILayout.EndArea();
+            hud.DrawFishLegend(new Rect(W * 0.55f + 20, 110, W * 0.45f - 60, 260));
+            float p = Pulse(5f);
+            float left = ExplainAutoStart - stepTime;
+            string go = stepTime < ExplainMinSeconds ? "よく読んでね…" : "引き金を引いたらスタート!";
+            hud.Outlined(new Rect(W * 0.55f, 420, W * 0.45f - 20, 70), go, Mathf.RoundToInt(38 + p * 6), Color.Lerp(Color.white, new Color(1f, 0.85f, 0.3f), p));
+            hud.Outlined(new Rect(W * 0.55f, 490, W * 0.45f - 20, 30), $"（{Mathf.CeilToInt(left)} 秒たつと自動でスタート）", 20, new Color(1, 1, 1, 0.75f));
+        }
+
+        void DrawResultPrompt(GameHud hud)
+        {
+            // リザルトの表は GameHud が描く。ここでは「引き金を引いてね」と送信状態
+            int n = versus ? 2 : 1;
+            float y = H - 96;
+            if (stepTime < ResultMinSeconds)
+            {
+                hud.Outlined(new Rect(0, y, W, 40), "スコアを記録しています…", 26, Color.white);
+            }
+            else
+            {
+                string s = "";
+                for (int i = 0; i < n; i++) s += (i > 0 ? "     " : "") + $"{(n > 1 ? $"{i + 1}P " : "")}{NameOf(i)} さん {(confirmed[i] ? "OK!" : "引き金を引いてね")}";
+                float p = Pulse(5f);
+                hud.Outlined(new Rect(0, y, W, 44), s, 30, Color.Lerp(Color.white, new Color(1f, 0.85f, 0.3f), p));
+            }
+            string status = Session.SubmitState switch
+            {
+                GameSession.SubmitStatus.Sending => "サーバーに送信中…",
+                GameSession.SubmitStatus.Sent => "スコアをサーバーに送りました",
+                GameSession.SubmitStatus.Saved => "スコアはこの端末に保存しました（あとでまとめて送ります）",
+                _ => "",
+            };
+            hud.Outlined(new Rect(0, H - 46, W, 30), status, 18, new Color(1, 1, 1, 0.8f));
+        }
+
+        void DrawThanks(GameHud hud)
+        {
+            float pop = Mathf.Min(1f, stepTime * 3f);
+            hud.Outlined(new Rect(0, 170, W, 120), "遊んでくれてありがとう!", Mathf.RoundToInt(84 * (0.6f + 0.4f * pop)), new Color(1f, 0.9f, 0.5f));
+            for (int i = 0; i < thanks.Count; i++)
+            {
+                var (id, name, score) = thanks[i];
+                hud.Outlined(new Rect(0, 330 + i * 60, W, 56), $"{name} さん  {score} 点", 40, GameView.PlayerColors[Mathf.Clamp(id, 0, 3)]);
+            }
+            hud.Outlined(new Rect(0, H - 120, W, 40), "またあそびにきてね!", 32, Color.white);
+        }
+    }
+}

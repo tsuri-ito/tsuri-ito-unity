@@ -16,6 +16,7 @@ namespace TsuriIto
     ///   -dual                 : ひとりで遊ぶを二丁拳銃で始める（左手でも撃つ）
     ///   -versus               : 通信なしのふたり対戦で始める（ボットが 1P と 2P の両方で撃つ）。開始前に準備画面も撮る
     ///   -fullround            : 30 秒のラウンドを最後まで遊び、各段階（おだやか・ふつう・イワシの大群・マグロ）と結果を撮る
+    ///   -attraction           : アトラクションの流れ（タイトル → … → ありがとう → タイトル）を係員のキー操作の代わりに進め、各画面を撮る。-versus と組み合わせるとふたり対戦
     ///   -replay               : ラウンドのあと、タイトルに戻って（撮る）もう一度始める（撮る）。前のゲームの表示が残らないかの確認
     ///   -fakeserver           : 外部サーバーの代わりに仮サーバーを使う（名前を受け取る・結果を送るの確認用）
     /// </summary>
@@ -74,7 +75,7 @@ namespace TsuriIto
                 Debug.Log($"AutoTest reconnect took {sw.ElapsedMilliseconds} ms -> {session.Aim.Receiver.Status}");
             }
             // 始める（ふたり対戦は、準備画面のスクリーンショットを撮り終えてから。起動直後は 1 フレームで数秒進むことがある）
-            bool startNow = versus ? !started && t >= 3f && shotFrame > 0 && Time.frameCount > shotFrame + 3 : At(2.5f);
+            bool startNow = Environment.GetCommandLineArgs().Contains("-attraction") ? false : versus ? !started && t >= 3f && shotFrame > 0 && Time.frameCount > shotFrame + 3 : At(2.5f);
             if (startNow) started = true;
             if (startNow)
             {
@@ -114,6 +115,7 @@ namespace TsuriIto
                 }
             }
 
+            if (Environment.GetCommandLineArgs().Contains("-attraction")) { AttractionStep(versus); return; }
             bool full = Environment.GetCommandLineArgs().Contains("-fullround");
             if (full)
             {
@@ -134,6 +136,35 @@ namespace TsuriIto
             for (int k = 1; k <= 6; k++) if (At(4f + k * 2.5f)) Capture("play" + k);
             if (t > (versus ? 25f : Environment.GetCommandLineArgs().Contains("-replay") ? 22.5f : 21f)) Application.Quit();
         }
+
+        /// <summary>アトラクションの流れを、係員がキーを押す代わりに進める</summary>
+        void AttractionStep(bool versus)
+        {
+            var flow = AttractionFlow.I;
+            if (flow == null) return;
+            if (flow.Current != lastFlowStep) { lastFlowStep = flow.Current; stepAt = t; shotTaken = false; Debug.Log($"AutoTest flow: {flow.Current} at {t:0.0}s"); }
+            float inStep = t - stepAt;
+            // 各画面で 0.9 秒たったら撮り、1.3 秒たったら進める（ゲーム・リザルト・ありがとうは自分で進む / 待つ）
+            if (!shotTaken && inStep > (flow.Current == AttractionFlow.Step.Result ? 4.2f : 0.9f) && flow.Current != AttractionFlow.Step.Game) { shotTaken = true; Capture("flow_" + flow.Current + (titleRound > 0 && flow.Current == AttractionFlow.Step.Title ? "_again" : "")); }
+            switch (flow.Current)
+            {
+                case AttractionFlow.Step.Title:
+                    if (titleRound > 0 && inStep > 1.2f) Application.Quit();   // 2 周目のタイトルまで来たら終わり
+                    if (inStep > 1.3f && titleRound == 0) { titleRound++; flow.DebugNext(); }
+                    break;
+                case AttractionFlow.Step.Mode: if (inStep > 1.3f) flow.DebugNext(versus ? 1 : 0); break;
+                case AttractionFlow.Step.Calib1:
+                case AttractionFlow.Step.Calib2:
+                case AttractionFlow.Step.Explain: if (inStep > (flow.Current == AttractionFlow.Step.Explain ? 2.5f : 1.3f)) flow.DebugNext(); break;
+                case AttractionFlow.Step.Game: if (inStep > 9f && inStep - Time.unscaledDeltaTime <= 9f) Capture("flow_Game"); break;
+                case AttractionFlow.Step.Result: if (inStep > 4.5f) flow.DebugNext(); break;   // 引き金の代わり（最低 3 秒は待つ）
+            }
+            if (t > 60f) Application.Quit();
+        }
+        AttractionFlow.Step lastFlowStep = (AttractionFlow.Step)(-1);
+        float stepAt;
+        bool shotTaken;
+        int titleRound;
 
         void Capture(string name)
         {
