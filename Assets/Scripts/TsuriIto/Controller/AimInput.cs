@@ -18,7 +18,7 @@ namespace TsuriIto
         public float sensitivity = 1.5f;
         public float smoothing = 15f;
         public float deadzone = 0.3f;
-        [Tooltip("トリガー長押しで正面リセットするまでの秒数")]
+        [Tooltip("引き金・キャリブボタンの長押しで初期値を確定するまでの秒数")]
         public float recenterHoldTime = 1f;
         [Tooltip("照準の動ける範囲（度）")]
         public Vector2 maxAngle = new Vector2(28f, 45f);
@@ -35,6 +35,8 @@ namespace TsuriIto
         public int GunId { get; private set; } = -1;
         public string StatusText => Receiver == null ? "no receiver" : Receiver.Status;
         public event System.Action Recentered;
+        /// <summary>引き金・キャリブボタンの長押しで初期値を確定したとき</summary>
+        public event System.Action ZeroSetByHold;
 
         float centerYaw;
         /// <summary>正面リセットしたときの銃口の水平方位（度）</summary>
@@ -270,7 +272,7 @@ namespace TsuriIto
                 return;   // 選んだときの引き金では撃たない
             }
             if (e.GunId != GunId) return;   // 他の人の銃
-            // 引き金もキャリブボタンも、押したら撃つ。長押し（recenterHoldTime 秒）で正面リセット
+            // 引き金もキャリブボタンも、押したら撃つ。長押し（recenterHoldTime 秒）で初期値を確定（今の向き = 0,0,0）
             if (e.Button == GunButton.Trigger) triggerHeld = e.Pressed;
             else calibHeld = e.Pressed;
             if (e.Pressed) { pendingFires++; TriggerPressed?.Invoke(); }
@@ -370,8 +372,8 @@ namespace TsuriIto
                     smoothAim = Vector2.Lerp(smoothAim, target, 1f - Mathf.Exp(-smoothing * Time.deltaTime));
                 AimDirection = Cam.transform.rotation * Quaternion.Euler(-smoothAim.x, smoothAim.y, 0f) * Vector3.forward;
 
-                // トリガー長押し = 正面リセット
-                if (triggerHeld || calibHeld) { holdTimer += Time.deltaTime; if (holdTimer > recenterHoldTime && !holdDone) { Recenter(); holdDone = true; } }
+                // 長押し = 初期値を確定（今の向きを 上下 0・左右 0・ひねり 0 にして保存）
+                if (triggerHeld || calibHeld) { holdTimer += Time.deltaTime; if (holdTimer > recenterHoldTime && !holdDone) { SetZeroNow(); LedBlink(2); ZeroSetByHold?.Invoke(); holdDone = true; } }
                 else { holdTimer = 0f; holdDone = false; }
 
                 if (pendingFires > 0) { FireDown = true; pendingFires = 0; }

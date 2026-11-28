@@ -20,6 +20,7 @@ namespace TsuriIto
         string banner; float bannerTimer; Color bannerColor;
         string toast; float toastTimer;
         float recenterFlash;
+        string recenterText = "正面リセット!";
 
         // 演出用
         readonly Dictionary<byte, float> shownScore = new Dictionary<byte, float>();
@@ -32,7 +33,13 @@ namespace TsuriIto
         Texture2D boardTex, boardDarkTex, white;
         static readonly Color Ink = new Color(0.22f, 0.14f, 0.08f);
 
-        void Start() => Session.Aim.Recentered += () => recenterFlash = 1.2f;
+        void Start()
+        {
+            Session.Aim.Recentered += () => { recenterFlash = 1.2f; recenterText = "正面リセット!"; };
+            // 長押しで初期値を確定したとき（右手・左手とも）
+            Session.Aim.ZeroSetByHold += () => { recenterFlash = 1.5f; recenterText = "初期値を確定!"; };
+            if (Session.Aim2 != null) Session.Aim2.ZeroSetByHold += () => { recenterFlash = 1.5f; recenterText = "左手 初期値を確定!"; };
+        }
 
         public void Toast(string msg) { toast = msg; toastTimer = 3f; }
 
@@ -177,7 +184,7 @@ namespace TsuriIto
                 Outlined(new Rect(0, 140, W, 120), banner, Mathf.RoundToInt(56 * PopScale(bannerAge, 1.4f)), new Color(bannerColor.r, bannerColor.g, bannerColor.b, ba));
             }
             if (toastTimer > 0) Outlined(new Rect(0, H - 110, W, 40), toast, 24, Color.white);
-            if (recenterFlash > 0) Outlined(new Rect(0, H * 0.5f + 40, W, 40), "正面リセット!", 28, Color.white);
+            if (recenterFlash > 0) Outlined(new Rect(0, H * 0.5f + 40, W, 40), recenterText, 28, Color.white);
             DrawControllerStatus();
         }
 
@@ -222,7 +229,7 @@ namespace TsuriIto
             GUILayout.Space(8);
             if (GUILayout.Button("ルームをさがして入る", button, GUILayout.Height(54))) Session.SearchRooms();
             GUILayout.Space(12);
-            GUILayout.Label("引き金・キャリブボタンで発射。銃を正面に向けて長押し（1秒）か R で正面リセット", small);
+            GUILayout.Label("引き金・キャリブボタンで発射。銃を画面の正面に向けて長押し（1秒）で初期値を確定（R キーは左右だけ正面リセット）", small);
             GUILayout.Space(6);
             if (GUILayout.Button("デベロッパーツール（F1）", button, GUILayout.Height(40))) DevTools.Toggle();
             GUILayout.EndArea();
