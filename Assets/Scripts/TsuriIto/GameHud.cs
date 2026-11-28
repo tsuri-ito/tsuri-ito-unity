@@ -294,6 +294,7 @@ namespace TsuriIto
             }
             GUILayout.Label("銃の決め方: F1 →「調整する銃」で 1P / 2P →「〜を使う」をクリック", small);
             GUILayout.Label("照準・網・点数の色: 1P = オレンジ、2P = 水色", small);
+            GUILayout.Label($"サーバー: {TsuriIto.Server.ScoreServer.Current.Name}（つながっていれば、名前はスタート時にサーバーから受け取る）", small);
             GUILayout.FlexibleSpace();
             if (GUILayout.Button($"対戦スタート（{Balance.RoundSeconds:0}秒）", button, GUILayout.Height(58))) { versusSetup = false; Session.StartVersus(); }
             GUILayout.Space(6);

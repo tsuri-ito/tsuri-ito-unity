@@ -1,4 +1,6 @@
+using System.Linq;
 using TsuriIto.Net;
+using TsuriIto.Server;
 using UnityEngine;
 
 namespace TsuriIto
@@ -106,6 +108,7 @@ namespace TsuriIto
             Sim = NewSim();
             Sim.AddPlayer(0, PlayerName);
             Sim.StartRound();
+            OnLocalRoundStarted();
         }
 
         /// <summary>通信なしのふたり対戦。1P = 1 丁目の銃（またはマウス左クリック）、2P = 2 丁目の銃（または右クリック）</summary>
@@ -118,6 +121,7 @@ namespace TsuriIto
             Sim.AddPlayer(0, string.IsNullOrWhiteSpace(PlayerName) ? "プレイヤー1" : PlayerName);
             Sim.AddPlayer(1, string.IsNullOrWhiteSpace(PlayerName2) ? "プレイヤー2" : PlayerName2);
             Sim.StartRound();
+            OnLocalRoundStarted();
         }
 
         public void CreateRoom()
@@ -147,7 +151,89 @@ namespace TsuriIto
         public void JoinRoom(RoomInfo room, string code) => Client?.Join(room, PlayerName, code);
 
         /// <summary>ホストがラウンドを始める（ロビー・リザルトから）</summary>
-        public void HostStartRound() { if (Sim != null && Mode != SessionMode.Client) Sim.StartRound(); }
+        public void HostStartRound()
+        {
+            if (Sim == null || Mode == SessionMode.Client) return;
+            Sim.StartRound();
+            if (Mode == SessionMode.Solo) OnLocalRoundStarted();
+        }
+
+        // ---------------------------------------------------------------- 外部サーバー（名前を受け取る・結果を送る）
+        // ひとり・二丁拳銃・ふたり対戦（この Mac だけで遊ぶとき）だけ。LAN 対戦では使わない。
+        // やりとりは ScoreServer.Current（いまはオフライン。docs/server-integration.md）
+        int serverRequestSeq;
+        readonly string[] serverIds = new string[2];
+        string roundId;
+        System.DateTime roundStartedUtc;
+        readonly int[][] speciesTally = { new int[FishSpecies.All.Length], new int[FishSpecies.All.Length] };
+        bool resultSent;
+
+        /// <summary>ラウンドを始めたとき：遊ぶ人の名前をサーバーに聞く</summary>
+        void OnLocalRoundStarted()
+        {
+            roundId = System.Guid.NewGuid().ToString("N").Substring(0, 12);
+            roundStartedUtc = System.DateTime.UtcNow;
+            foreach (var t in speciesTally) System.Array.Clear(t, 0, t.Length);
+            serverIds[0] = serverIds[1] = "";
+            resultSent = false;
+
+            int count = Versus ? 2 : 1;
+            int seq = ++serverRequestSeq;
+            var sim = Sim;
+            ScoreServer.Current.RequestPlayers(count, players =>
+            {
+                if (seq != serverRequestSeq || Sim != sim || players == null) return;   // 古い返事・使わない
+                var names = new System.Collections.Generic.List<string>();
+                for (int i = 0; i < count && i < players.Length; i++)
+                {
+                    var p = players[i];
+                    if (p == null || string.IsNullOrWhiteSpace(p.name)) continue;   // 足りない人はゲームの名前のまま
+                    Sim.AddPlayer((byte)i, p.name.Trim());
+                    serverIds[i] = p.id ?? "";
+                    names.Add(Versus ? $"{i + 1}P {p.name.Trim()}" : p.name.Trim());
+                }
+                if (names.Count > 0) Hud.Toast("サーバーから名前を受け取りました: " + string.Join(" / ", names));
+            });
+        }
+
+        /// <summary>ラウンドが終わったとき：それぞれのスコアを名前と一緒にサーバーへ送る</summary>
+        void SubmitLocalRoundResult()
+        {
+            if (resultSent || Sim == null || roundId == null) return;
+            resultSent = true;
+            var players = Sim.State.Players.OrderBy(p => p.Id).ToList();
+            var result = new RoundResult
+            {
+                roundId = roundId,
+                mode = Versus ? "versus" : Dual ? "dual" : "solo",
+                startedAt = roundStartedUtc.ToString("o"),
+                endedAt = System.DateTime.UtcNow.ToString("o"),
+                roundSeconds = Balance.RoundSeconds,
+                // 端末の呼び名。Mac の名前には持ち主の名前が入ることがあるので使わない（PlayerPrefs "deviceLabel" で決める。既定は空）
+                device = PlayerPrefs.GetString("deviceLabel", ""),
+                players = players.Select(p => new PlayerResult
+                {
+                    slot = p.Id + 1,
+                    id = p.Id < serverIds.Length ? serverIds[p.Id] ?? "" : "",
+                    name = p.Name,
+                    score = p.Score,
+                    catches = p.Catches,
+                    rank = 1 + players.Count(q => q.Score > p.Score),
+                    fish = FishSpecies.All.Select(sp => new SpeciesCount { species = sp.Key, count = p.Id < speciesTally.Length ? speciesTally[p.Id][sp.Id] : 0 })
+                                          .Where(c => c.count > 0).ToArray(),
+                }).ToArray(),
+            };
+            LastResult = result;
+            var server = ScoreServer.Current;
+            server.SubmitResult(result, (ok, error) =>
+            {
+                if (ok) Hud.Toast("結果をサーバーに送りました");
+                else if (!(server is OfflineScoreServer)) Hud.Toast("結果を送れませんでした: " + error);
+            });
+        }
+
+        /// <summary>最後に送った（送ろうとした）結果。確認・テスト用</summary>
+        public RoundResult LastResult { get; private set; }
 
         public void BackToTitle()
         {
@@ -284,6 +370,11 @@ namespace TsuriIto
             if (Mode == SessionMode.Title) return;   // タイトル画面の背景の海は静かに
             float pan = GameAudio.PanOf(Stage.Cam, e.Pos);
             bool mine = IsLocalPlayer(e.Player);
+            if (Mode == SessionMode.Solo)
+            {
+                if (e.Type == GameEventType.Catch && e.Points > 0 && e.Player < speciesTally.Length) speciesTally[e.Player][Mathf.Clamp(e.Species, 0, FishSpecies.All.Length - 1)]++;
+                if (e.Type == GameEventType.RoundEnd) SubmitLocalRoundResult();
+            }
             switch (e.Type)
             {
                 case GameEventType.Hit:

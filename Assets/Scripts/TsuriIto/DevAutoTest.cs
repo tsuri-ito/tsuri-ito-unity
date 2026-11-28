@@ -15,6 +15,7 @@ namespace TsuriIto
     ///   -nogun                : ドングルを開かない（エディタがドングルを使っている間に試す用）
     ///   -dual                 : ひとりで遊ぶを二丁拳銃で始める（左手でも撃つ）
     ///   -versus               : 通信なしのふたり対戦で始める（ボットが 1P と 2P の両方で撃つ）。開始前に準備画面も撮る
+    ///   -fakeserver           : 外部サーバーの代わりに仮サーバーを使う（名前を受け取る・結果を送るの確認用）
     /// </summary>
     public class DevAutoTest : MonoBehaviour
     {
@@ -40,6 +41,7 @@ namespace TsuriIto
             d.wizard = args.Contains("-wizard");
             if (args.Contains("-shortround")) Balance.RoundSeconds = 10f;
             if (args.Contains("-devtools")) DevTools.Toggle();
+            if (args.Contains("-fakeserver")) TsuriIto.Server.ScoreServer.Current = new TsuriIto.Server.FakeScoreServer();
         }
 
         void Update()
