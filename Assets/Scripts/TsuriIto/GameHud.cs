@@ -95,7 +95,6 @@ namespace TsuriIto
                 case GameEventType.StageChange:
                     switch ((RoundStage)e.Species)
                     {
-                        case RoundStage.Normal: CutIn("ここからが本番!", "魚がどんどん来るぞ!", new Color(1f, 0.55f, 0.15f)); break;
                         case RoundStage.Storm: CutIn("イワシの大群だーっ!!", "どこを撃っても取れる! 撃ちまくれ!", new Color(0.2f, 0.55f, 0.95f)); break;
                         case RoundStage.Finale: CutIn("マグロ来襲!!", $"{FishSpecies.All[4].Points}点が 2 匹! 3 発当てて釣り上げろ!", new Color(0.95f, 0.7f, 0.1f)); break;
                     }
@@ -247,15 +246,114 @@ namespace TsuriIto
             DrawControllerStatus();
         }
 
+        // ---------------------------------------------------------------- 見出しの文字（リッチな描き方）
+        // 段ボールに貼ったステッカーのような文字：影 → 太い焦げ茶のふち → 白いふち → 上が明るいグラデーション → つや
+        static Font headFont;
+        static bool headFontTried;
+        /// <summary>
+        /// 見出しのフォント。Assets/Resources/Fonts/Head.ttf（または .otf）を置くと、それを使う（丸ゴシックの太字がおすすめ）。
+        /// 無ければ Unity 標準（日本語は OS のフォント）。
+        /// ※ Mac に入っているフォントを Font.CreateDynamicFontFromOSFont で読むと、IMGUI で別の文字列が描かれる不具合が出たので使わない
+        /// </summary>
+        public static Font HeadFont
+        {
+            get
+            {
+                if (headFontTried) return headFont;
+                headFontTried = true;
+                headFont = Resources.Load<Font>("Fonts/Head");
+                return headFont;
+            }
+        }
+
+        // 大きさごとに 1 つずつ作り、作ったあとは変えない（同じスタイルの大きさや色を描くたびに変えると、文字が化けることがあった）。
+        // 色は GUI.color でつける（文字色は白のまま）
+        readonly Dictionary<int, GUIStyle> headStyles = new Dictionary<int, GUIStyle>();
+        GUIStyle HeadStyle(int size)
+        {
+            size = Mathf.Clamp(size, 8, 200);
+            if (!headStyles.TryGetValue(size, out var st))
+            {
+                st = new GUIStyle { font = HeadFont, fontSize = size, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter,
+                                    richText = false, wordWrap = false, clipping = TextClipping.Overflow, normal = { textColor = Color.white } };
+                headStyles[size] = st;
+            }
+            return st;
+        }
+
+        static readonly Vector2[] Ring16 = Enumerable.Range(0, 16).Select(k => new Vector2(Mathf.Cos(k * Mathf.PI / 8f), Mathf.Sin(k * Mathf.PI / 8f))).ToArray();
+        static readonly Vector2[] Ring8 = Enumerable.Range(0, 8).Select(k => new Vector2(Mathf.Cos(k * Mathf.PI / 4f), Mathf.Sin(k * Mathf.PI / 4f))).ToArray();
+
+        /// <summary>見出しの文字。小さい文字（26 未満）は軽い描き方にする</summary>
         public void Outlined(Rect r, string text, int size, Color color)
         {
-            var st = new GUIStyle(big) { fontSize = size };
-            st.normal.textColor = new Color(Ink.r, Ink.g, Ink.b, color.a);
-            for (int dx = -2; dx <= 2; dx += 2)
-                for (int dy = -2; dy <= 2; dy += 2)
-                    if (dx != 0 || dy != 0) GUI.Label(new Rect(r.x + dx, r.y + dy, r.width, r.height), text, st);
-            st.normal.textColor = color;
+            if (string.IsNullOrEmpty(text)) return;
+            if (size < 26) { OutlinedLight(r, text, size, color); return; }
+            Sticker(r, text, size, color);
+        }
+
+        void OutlinedLight(Rect r, string text, int size, Color color)
+        {
+            var st = HeadStyle(size);
+            var keep = GUI.color;
+            GUI.color = new Color(Ink.r, Ink.g, Ink.b, color.a);
+            foreach (var d in Ring8) GUI.Label(new Rect(r.x + d.x * 2f, r.y + d.y * 2f, r.width, r.height), text, st);
+            GUI.color = color;
             GUI.Label(r, text, st);
+            GUI.color = keep;
+        }
+
+        /// <summary>ステッカー風の文字を r の中央に描く</summary>
+        public void Sticker(Rect r, string text, int size, Color fill)
+        {
+            var st = HeadStyle(size);
+            var keep = GUI.color;
+            float a = fill.a;
+            float o = Mathf.Max(3f, size / 12f);   // ふちの太さ
+            void L(float dx, float dy, Color c) { GUI.color = c; GUI.Label(new Rect(r.x + dx, r.y + dy, r.width, r.height), text, st); }
+            // 1. 落ち影
+            L(o * 0.5f, o * 1.6f, new Color(0.1f, 0.05f, 0.02f, 0.45f * a));
+            // 2. 太い焦げ茶のふち
+            var ink = new Color(0.25f, 0.13f, 0.05f, a);
+            foreach (var d in Ring16) L(d.x * o, d.y * o, ink);
+            // 3. 内側の白いふち（ステッカーの切り抜き）
+            var edge = new Color(1f, 0.98f, 0.92f, a);
+            foreach (var d in Ring8) L(d.x * o * 0.45f, d.y * o * 0.45f, edge);
+            // 4. 中身：下は少し濃く、上半分は明るく（グラデーション）
+            var dark = new Color(fill.r * 0.82f, fill.g * 0.78f, fill.b * 0.78f, a);
+            var light = Color.Lerp(fill, Color.white, 0.35f); light.a = a;
+            L(0, 0, dark);
+            float mid = r.height * 0.5f + size * 0.02f;
+            GUI.BeginGroup(new Rect(r.x, r.y, r.width, mid));
+            GUI.color = light; GUI.Label(new Rect(0, 0, r.width, r.height), text, st);
+            GUI.EndGroup();
+            // 5. つや（文字の上のほうに細い白い帯）
+            float top = r.height * 0.5f - size * 0.36f, band = size * 0.1f;
+            GUI.BeginGroup(new Rect(r.x, r.y + top, r.width, band));
+            GUI.color = new Color(1, 1, 1, 0.55f * a); GUI.Label(new Rect(0, -top, r.width, r.height), text, st);
+            GUI.EndGroup();
+            GUI.color = keep;
+        }
+
+        /// <summary>1 文字ずつ、ぽんぽんと弾んで出てくるステッカー文字（カットインの見出し用）。t = 出始めてからの秒数</summary>
+        public void StickerPop(Rect r, string text, int size, Color fill, float t)
+        {
+            var st = HeadStyle(size);
+            var widths = text.Select(ch => st.CalcSize(new GUIContent(ch.ToString())).x * 0.92f).ToArray();
+            float total = widths.Sum();
+            float x = r.center.x - total / 2f;
+            for (int i = 0; i < text.Length; i++)
+            {
+                float ti = t - i * 0.035f;
+                if (ti < 0) { x += widths[i]; continue; }
+                // 下から飛び出して、少し行き過ぎて戻る。そのあとも少しだけ波打つ
+                float pop = ti < 0.16f ? Mathf.Lerp(40f, -14f, ti / 0.16f) : Mathf.Lerp(-14f, 0f, Mathf.Clamp01((ti - 0.16f) / 0.12f));
+                float wave = Mathf.Sin(Time.time * 6f - i * 0.6f) * 3f;
+                float alpha = Mathf.Clamp01(ti * 10f) * fill.a;
+                var cr = new Rect(x - size, r.y + pop + wave, widths[i] + size * 2f, r.height);
+                Sticker(cr, text[i].ToString(), size, new Color(fill.r, fill.g, fill.b, alpha));
+                x += widths[i];
+            }
         }
 
         Rect Panel(Rect r)
@@ -534,7 +632,7 @@ namespace TsuriIto
             // 文字：どん、と大きく出てから少し揺れる
             float pop = PopScale(Mathf.Max(0, t - 0.1f), 1.35f);
             float wob = Mathf.Sin(t * 26f) * Mathf.Exp(-t * 3f) * 4f;
-            Outlined(new Rect(dx, cy - 78 + wob, W, 110), cutTitle, Mathf.RoundToInt(80 * pop), Color.white);
+            StickerPop(new Rect(dx, cy - 78 + wob, W, 110), cutTitle, Mathf.RoundToInt(80 * Mathf.Min(pop, 1.1f)), new Color(1f, 0.97f, 0.85f), t);
             Outlined(new Rect(dx, cy + 30, W, 40), cutSub, 28, new Color(1f, 0.97f, 0.8f));
             GUI.matrix = m;
         }

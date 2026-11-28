@@ -449,7 +449,7 @@ namespace TsuriIto
                 case GameEventType.MaguroAppear: Audio.Play(Audio.Warning, 1f); Stage.CamFx.Shake(0.3f); break;
                 case GameEventType.SardineStorm: Audio.Play(Audio.Rush, 1f, 0.8f); Stage.CamFx.Shake(0.7f); Stage.CamFx.Punch(0.6f); break;
                 case GameEventType.StageChange:
-                    Audio.Play(Audio.Sting, 0.9f, (RoundStage)e.Species == RoundStage.Normal ? 1.12f : 1f);
+                    if ((RoundStage)e.Species != RoundStage.Normal) Audio.Play(Audio.Sting, 0.9f);   // 「ふつう」はカットインなし
                     if ((RoundStage)e.Species == RoundStage.Finale) Audio.Play(Audio.MaguroTheme, 1f);
                     break;
                 case GameEventType.SardineLeave: Audio.Play(Audio.Whistle, 0.6f, 1.3f); break;
