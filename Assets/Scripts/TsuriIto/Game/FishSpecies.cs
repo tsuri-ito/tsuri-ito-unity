@@ -79,6 +79,12 @@ namespace TsuriIto
         public static readonly float[] ComboMultiplier = { 1f, 1.2f, 1.5f, 2f };
         public const float SwimZMin = 9f, SwimZMax = 22f;
 
+        // ---- 外したときのマイナス（連打しすぎないように）。n 回目に外すと MissPenaltyFirst × MissPenaltyGrowth^(n-1) 点ひく
+        // 1 回目 -20、5 回目 -61、10 回目 -247、15 回目 -996（はじめはゆるやか、だんだん急に）
+        public const float MissPenaltyFirst = 20f;
+        public static readonly float MissPenaltyGrowth = Mathf.Pow(50f, 1f / 14f);   // 15 回目で 20 × 50 = 1000
+        public static int MissPenalty(int nth) => Mathf.RoundToInt(MissPenaltyFirst * Mathf.Pow(MissPenaltyGrowth, Mathf.Max(0, nth - 1)));
+
         // ---- ラウンドの流れ（ラウンドの長さに対する割合。30 秒なら 0〜5 秒 / 5〜10 秒 / 10〜18 秒 / 18〜30 秒）
         /// <summary>おだやか：魚が少ない</summary>
         public const float CalmUntil = 5f / 30f;

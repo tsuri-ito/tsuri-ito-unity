@@ -153,6 +153,7 @@ namespace TsuriIto
                     if (inStep > 1.3f && titleRound == 0) { titleRound++; flow.DebugNext(); }
                     break;
                 case AttractionFlow.Step.Mode: if (inStep > 1.3f) flow.DebugNext(versus ? 1 : 0); break;
+                case AttractionFlow.Step.SoloStyle: if (inStep > 1.3f) flow.DebugNext(Environment.GetCommandLineArgs().Contains("-dual") ? 1 : 0); break;
                 case AttractionFlow.Step.Calib1:
                 case AttractionFlow.Step.Calib2:
                 case AttractionFlow.Step.Explain: if (inStep > (flow.Current == AttractionFlow.Step.Explain ? 2.5f : 1.3f)) flow.DebugNext(); break;

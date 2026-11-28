@@ -43,7 +43,7 @@ namespace TsuriIto
 
         public void StartRound()
         {
-            foreach (var p in State.Players) { p.Score = 0; p.Catches = 0; p.Combo = 0; p.LastCatchTime = -99f; }
+            foreach (var p in State.Players) { p.Score = 0; p.Catches = 0; p.Combo = 0; p.Misses = 0; p.LastCatchTime = -99f; }
             State.Nets.Clear();
             State.Phase = GamePhase.Countdown;
             State.Countdown = 3f;
@@ -253,7 +253,7 @@ namespace TsuriIto
 
                 var hit = FindHit(prev, n.Pos);
                 if (hit != null) { OnHit(n, hit); State.Nets.RemoveAt(i); continue; }
-                if (n.Travelled > Balance.NetMaxDistance || n.Pos.y < -6f) State.Nets.RemoveAt(i);
+                if (n.Travelled > Balance.NetMaxDistance || n.Pos.y < -6f) { OnMiss(n); State.Nets.RemoveAt(i); }
             }
         }
 
@@ -274,6 +274,19 @@ namespace TsuriIto
                 if (dx * dx + dy * dy < 1f && z < bestZ) { best = f; bestZ = z; }
             }
             return best;
+        }
+
+        /// <summary>どの魚にも当たらなかった：外した回数が増えるほど大きくひく（0 点より下にはしない）</summary>
+        void OnMiss(NetData net)
+        {
+            if (State.Phase != GamePhase.Playing) return;
+            var p = State.GetPlayer(net.Owner);
+            if (p == null) return;
+            p.Misses++;
+            int pts = Mathf.Min(Balance.MissPenalty(p.Misses), p.Score);
+            p.Score -= pts;
+            p.Combo = 0;
+            AddEvent(GameEventType.Miss, net.Owner, 0, 0, -Balance.MissPenalty(p.Misses), net.Pos);
         }
 
         void OnHit(NetData net, FishData f)

@@ -24,7 +24,7 @@ namespace TsuriIto
     /// </summary>
     public class AttractionFlow : MonoBehaviour
     {
-        public enum Step { Title, Server, Calib1, Mode, Calib2, Explain, Game, Result, Thanks, Staff }
+        public enum Step { Title, Server, Calib1, Mode, SoloStyle, Calib2, Explain, Game, Result, Thanks, Staff }
 
         public GameSession Session;
         public Step Current { get; private set; } = Step.Title;
@@ -38,6 +38,8 @@ namespace TsuriIto
         // 参加者（サーバーから。足りなければ「プレイヤー1」「プレイヤー2」）
         readonly ServerPlayer[] participants = new ServerPlayer[2];
         bool versus;
+        /// <summary>ひとりで遊ぶ → 二丁拳銃（最終スコアは半分）</summary>
+        bool dual;
         bool serverReplied;
         int requestSeq;
         // リザルトで引き金を引いた人
@@ -71,7 +73,7 @@ namespace TsuriIto
             StaffMenu = false;
             if (Session.Mode != SessionMode.Title) Session.BackToTitle();
             participants[0] = participants[1] = null;
-            versus = false;
+            versus = false; dual = false;
             Session.Aim2.ForgetGun();   // 2P は毎回決め直す
             Session.ClearParticipants();
             Active = true;
@@ -151,9 +153,27 @@ namespace TsuriIto
                         versus = hovered == 1;
                         Session.Audio.Play(Session.Audio.Sting, 0.7f, 1.2f);
                         if (versus) { Session.Aim2.StartPicking(); Go(Step.Calib2); }
+                        else Go(Step.SoloStyle);
+                    }
+                    break;
+
+                case Step.SoloStyle:
+                {
+                    // ひとりで遊ぶ：1 丁で遊ぶか、二丁拳銃（左手にもう 1 丁。最終スコアは半分）か
+                    hovered = debugChoice >= 0 ? debugChoice : HoveredModeButton();
+                    if (stepTime < 0.5f) break;
+                    if (kb != null && kb.digit1Key.wasPressedThisFrame) hovered = 0;
+                    if (kb != null && kb.digit2Key.wasPressedThisFrame) hovered = 1;
+                    bool pick = (p1Pressed || keyNext || MouseClicked() || (kb != null && (kb.digit1Key.wasPressedThisFrame || kb.digit2Key.wasPressedThisFrame))) && hovered >= 0;
+                    if (pick)
+                    {
+                        dual = hovered == 1;
+                        Session.Audio.Play(Session.Audio.Sting, 0.7f, 1.3f);
+                        if (dual) { Session.Aim2.StartPicking(); Go(Step.Calib2); }
                         else Go(Step.Explain);
                     }
                     break;
+                }
 
                 case Step.Calib2:
                 {
@@ -189,6 +209,7 @@ namespace TsuriIto
                     int n = versus ? 2 : 1;
                     if (presses.Contains(aim1.GunId) && aim1.UsingGun) confirmed[0] = true;
                     if (n > 1 && presses.Contains(Session.Aim2.GunId) && Session.Aim2.UsingGun) confirmed[1] = true;
+                    if (dual && presses.Contains(Session.Aim2.GunId) && Session.Aim2.UsingGun) confirmed[0] = true;   // 二丁拳銃はどちらの銃でも
                     if (MouseClicked()) { confirmed[0] = true; }
                     var mouse = Mouse.current;
                     if (n > 1 && mouse != null && mouse.rightButton.wasPressedThisFrame) confirmed[1] = true;
@@ -199,7 +220,7 @@ namespace TsuriIto
                         Session.Audio.Play(Session.Audio.Fanfare, 0.8f);
                         // ありがとうの画面に出す名前と点数を覚えてから、海を空にする（前のゲームの表示を残さない）
                         thanks.Clear();
-                        foreach (var pl in Session.State.Players.OrderBy(pl => pl.Id)) thanks.Add((pl.Id, pl.Name, pl.Score));
+                        foreach (var pl in Session.State.Players.OrderBy(pl => pl.Id)) thanks.Add((pl.Id, pl.Name, Session.FinalScore(pl)));
                         Session.BackToTitle();
                         Go(Step.Thanks);
                     }
@@ -229,7 +250,7 @@ namespace TsuriIto
         bool AnyParticipantPressed(List<int> presses)
         {
             if (presses.Contains(Session.Aim.GunId) && Session.Aim.UsingGun) return true;
-            return versus && presses.Contains(Session.Aim2.GunId) && Session.Aim2.UsingGun;
+            return (versus || dual) && presses.Contains(Session.Aim2.GunId) && Session.Aim2.UsingGun;
         }
 
         void StartServer()
@@ -250,11 +271,11 @@ namespace TsuriIto
 
         void StartGame()
         {
-            var p = new ServerPlayer[versus ? 2 : 1];
+            var p = new ServerPlayer[versus ? 2 : 1];   // 二丁拳銃もひとりぶん
             for (int i = 0; i < p.Length; i++)
                 p[i] = participants[i] ?? new ServerPlayer { id = "", name = $"プレイヤー{i + 1}" };
             Session.SetParticipants(p);
-            if (versus) Session.StartVersus(); else Session.StartSolo(false);
+            if (versus) Session.StartVersus(); else Session.StartSolo(dual);
             Go(Step.Game);
         }
 
@@ -294,6 +315,7 @@ namespace TsuriIto
                 case Step.Server: DrawServer(hud); break;
                 case Step.Calib1: DrawCalib(hud, 0); break;
                 case Step.Mode: DrawMode(hud); break;
+                case Step.SoloStyle: DrawSoloStyle(hud); break;
                 case Step.Calib2: DrawCalib(hud, 1); break;
                 case Step.Explain: DrawExplain(hud); break;
                 case Step.Result: DrawResultPrompt(hud); break;
@@ -337,10 +359,11 @@ namespace TsuriIto
         {
             var aim = who == 0 ? Session.Aim : Session.Aim2;
             var col = GameView.PlayerColors[who];
-            hud.Outlined(new Rect(0, 70, W, 60), who == 0 ? "銃の向きを合わせよう" : "2 人目の銃の向きを合わせよう", 46, Color.white);
-            string name = NameOf(who);
+            hud.Outlined(new Rect(0, 70, W, 60), who == 0 ? "銃の向きを合わせよう" : dual ? "左手の銃の向きを合わせよう" : "2 人目の銃の向きを合わせよう", 46, Color.white);
+            string name = NameOf(dual ? 0 : who);
             string howTo = who == 0 ? $"{name} さん: 画面のまんなかの的に銃を向けて、引き金を引いてね"
-                                    : $"{name} さん: 自分の銃をまんなかの的に向けて、引き金を引いてね";
+                         : dual ? $"{name} さん: もう 1 丁の銃（左手）をまんなかの的に向けて、引き金を引いてね"
+                                : $"{name} さん: 自分の銃をまんなかの的に向けて、引き金を引いてね";
             hud.Outlined(new Rect(0, 520, W, 44), howTo, 30, col);
             hud.Outlined(new Rect(0, 566, W, 34), "銃をまっすぐ構えて、止めてから引いてね", 22, Color.white);
             // まんなかの的（どくんどくん）
@@ -350,7 +373,7 @@ namespace TsuriIto
             GUI.DrawTexture(new Rect(c.x - size * 0.12f, c.y - size * 0.12f, size * 0.24f, size * 0.24f), dot);
             // 今の照準（1P の銃が決まっていれば）
             if (who == 0 && aim.UsingGun) DrawReticle(aim, col);
-            if (who == 1 && !aim.UsingGun) hud.Outlined(new Rect(0, 610, W, 30), "（2 丁目の銃が無いときは、係員が Space で進めます。2P はマウスの右クリックで撃ちます）", 18, new Color(1, 1, 1, 0.7f));
+            if (who == 1 && !aim.UsingGun) hud.Outlined(new Rect(0, 610, W, 30), $"（2 丁目の銃が無いときは、係員が Space で進めます。{(dual ? "左手" : "2P")}はマウスの右クリックで撃ちます）", 18, new Color(1, 1, 1, 0.7f));
         }
 
         void DrawReticle(AimInput aim, Color col)
@@ -386,12 +409,14 @@ namespace TsuriIto
             return -1;
         }
 
-        void DrawMode(GameHud hud)
+        void DrawMode(GameHud hud) => DrawChoice(hud, "あそびかたを選んでね", new[] { "ひとりで遊ぶ", "ふたりで対戦" }, new[] { "30 秒で何点とれるかな?", "2 丁の銃で点数を競おう!" });
+
+        void DrawSoloStyle(GameHud hud) => DrawChoice(hud, "銃は何丁で遊ぶ?", new[] { "1 丁で遊ぶ", "二丁拳銃" }, new[] { "いつもの遊び方", "両手で撃ちまくれ! ※スコアは半分" });
+
+        void DrawChoice(GameHud hud, string heading, string[] title, string[] sub)
         {
-            hud.Outlined(new Rect(0, 80, W, 70), "あそびかたを選んでね", 54, Color.white);
+            hud.Outlined(new Rect(0, 80, W, 70), heading, 54, Color.white);
             hud.Outlined(new Rect(0, 150, W, 40), "銃を向けて、引き金で決定!", 28, new Color(1f, 0.9f, 0.6f));
-            string[] title = { "ひとりで遊ぶ", "ふたりで対戦" };
-            string[] sub = { "30 秒で何点とれるかな?", "2 丁の銃で点数を競おう!" };
             for (int i = 0; i < 2; i++)
             {
                 var r = ModeButton(i);
@@ -424,6 +449,8 @@ namespace TsuriIto
             GUILayout.Space(10);
             GUILayout.Label("照準がずれたら: 銃を画面のまんなかに向けて、引き金を 1 秒長押し", small);
             if (versus) GUILayout.Label($"<b>1P {NameOf(0)}</b> さんはオレンジ、<b>2P {NameOf(1)}</b> さんは水色の網だよ", small);
+            if (dual) GUILayout.Label("<b>二丁拳銃</b>: 両手で撃てるぶん、最後のスコアは<b>半分</b>になるよ", small);
+            GUILayout.Label("<color=#a01000>外すと点数が減るよ! 外すたびにどんどん大きく減るので、よく狙って撃とう</color>", small);
             GUILayout.EndArea();
             hud.DrawFishLegend(new Rect(W * 0.55f + 20, 110, W * 0.45f - 60, 260));
             float p = Pulse(5f);

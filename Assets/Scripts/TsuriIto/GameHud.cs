@@ -88,6 +88,12 @@ namespace TsuriIto
                     popups.Add(new Popup { world = e.Pos, text = $"{(Session.Versus ? Tag(e.Player) + " " : "")}HIT! あと{HpLeftText(e)}", color = color, size = 0.8f });
                     if (Session.Versus && e.Points > 0) scoreFloats.Add(new ScoreFloat { player = e.Player, text = $"+{e.Points}", t = 0 });
                     break;
+                case GameEventType.Miss:
+                    // 外した：赤い「ミス -20」。回数が増えて大きくひかれるほど文字も大きく
+                    popups.Add(new Popup { world = e.Pos, text = $"{(Session.Versus ? Tag(e.Player) + " " : "")}ミス {e.Points}", color = new Color(1f, 0.25f, 0.2f),
+                                           size = Mathf.Lerp(0.75f, 1.5f, Mathf.InverseLerp(20f, 1000f, -e.Points)) });
+                    if (Session.Versus) scoreFloats.Add(new ScoreFloat { player = e.Player, text = $"{e.Points}", t = 0 });
+                    break;
                 case GameEventType.MaguroAppear: if (cutT < 0 || cutT > CutLen) ShowBanner("マグロ出現! 3発当てろ!", new Color(1f, 0.85f, 0.2f)); break;
                 case GameEventType.RoundStart: ShowBanner("スタート!", Color.white); tally.Clear(); lastLeader = -1; break;
                 case GameEventType.RoundEnd: ShowBanner("しゅうりょう!", Color.white); break;
@@ -536,7 +542,7 @@ namespace TsuriIto
             if (s.Phase == GamePhase.Result && phaseTime > 1.8f)   // 「しゅうりょう!」を見せてから
             {
                 var ranked = s.Players.OrderByDescending(p => p.Score).ToList();
-                float h = 150 + ranked.Count * 110 + (AttractionFlow.Active ? 20 : 110) + (Session.Versus ? 50 : 0);
+                float h = 150 + ranked.Count * 110 + (Session.Dual ? 30 : 0) + (AttractionFlow.Active ? 20 : 110) + (Session.Versus ? 50 : 0);
                 var inner = Panel(new Rect(W * 0.5f - 330, Mathf.Max(90, (H - h) * 0.5f), 660, h));
                 GUILayout.BeginArea(inner);
                 GUILayout.Label("<b>けっか</b>", new GUIStyle(label) { fontSize = 40, alignment = TextAnchor.MiddleCenter });
@@ -562,7 +568,9 @@ namespace TsuriIto
                     int rank = 1 + ranked.Count(q => q.Score > p.Score);   // 同点は同じ順位
                     string rankText = winner ? "<color=#c08000>★ 1位</color>" : $"{rank}位";
                     if (Session.Versus) rankText += $" {Tag(p.Id)}";
-                    GUILayout.Label($"{rankText}  <color=#{col}><b>{p.Name}</b></color>   <b>{p.Score}</b>点  （{p.Catches}匹）", rowStyle, GUILayout.Height(46));
+                    string pts = Session.Dual ? $"{p.Score}点 → <b>{Session.FinalScore(p)}</b>点" : $"<b>{p.Score}</b>点";
+                    GUILayout.Label($"{rankText}  <color=#{col}><b>{p.Name}</b></color>   {pts}  （{p.Catches}匹）", rowStyle, GUILayout.Height(46));
+                    if (Session.Dual) GUILayout.Label("二丁拳銃なので、スコアは半分になります", new GUIStyle(label) { fontSize = 18, alignment = TextAnchor.MiddleCenter });
                     // 種類別に、魚の絵と数
                     var row = GUILayoutUtility.GetRect(600, 56);
                     tally.TryGetValue(p.Id, out var counts);

@@ -5,7 +5,7 @@ using UnityEngine;
 namespace TsuriIto
 {
     public enum GamePhase : byte { Lobby, Countdown, Playing, Result }
-    public enum GameEventType : byte { Hit, Catch, MaguroAppear, RoundStart, RoundEnd, SardineStorm, SardineLeave, StageChange }
+    public enum GameEventType : byte { Hit, Catch, MaguroAppear, RoundStart, RoundEnd, SardineStorm, SardineLeave, StageChange, Miss }
 
     /// <summary>ラウンドの流れ（Balance.CalmUntil など）</summary>
     public enum RoundStage : byte { Calm, Normal, Storm, Finale }
@@ -43,6 +43,8 @@ namespace TsuriIto
         public byte Combo;
         public Vector3 Aim = Vector3.forward;
         // ホストだけが使う
+        /// <summary>このラウンドで外した回数（外すたびに引かれる点が増える）</summary>
+        public int Misses;
         public float LastCatchTime = -99f, LastFireTime = -99f, LastFireTime2 = -99f, LastSeen;   // LastFireTime2 = 二丁拳銃の左手
     }
 

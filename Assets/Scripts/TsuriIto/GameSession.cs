@@ -217,6 +217,9 @@ namespace TsuriIto
             });
         }
 
+        /// <summary>最終スコア。二丁拳銃は半分（リザルトの表示・ありがとうの画面・サーバーへ送る値）</summary>
+        public int FinalScore(PlayerData p) => Dual ? p.Score / 2 : p.Score;
+
         /// <summary>ラウンドが終わったとき：それぞれのスコアを名前と一緒にサーバーへ送る</summary>
         void SubmitLocalRoundResult()
         {
@@ -237,9 +240,9 @@ namespace TsuriIto
                     slot = p.Id + 1,
                     id = p.Id < serverIds.Length ? serverIds[p.Id] ?? "" : "",
                     name = p.Name,
-                    score = p.Score,
+                    score = FinalScore(p),   // 二丁拳銃は半分
                     catches = p.Catches,
-                    rank = 1 + players.Count(q => q.Score > p.Score),
+                    rank = 1 + players.Count(q => FinalScore(q) > FinalScore(p)),
                     fish = FishSpecies.All.Select(sp => new SpeciesCount { species = sp.Key, count = p.Id < speciesTally.Length ? speciesTally[p.Id][sp.Id] : 0 })
                                           .Where(c => c.count > 0).ToArray(),
                 }).ToArray(),
@@ -454,6 +457,7 @@ namespace TsuriIto
                     break;
                 case GameEventType.SardineLeave: Audio.Play(Audio.Whistle, 0.6f, 1.3f); break;
                 case GameEventType.RoundStart: Audio.Play(Audio.Whistle, 0.9f); break;
+                case GameEventType.Miss: if (mine) Audio.Play(Audio.Hit, 0.5f, 0.55f, pan); break;   // 低い「ぼこっ」
                 case GameEventType.RoundEnd: Audio.Play(Audio.Gong, 1f); Stage.CamFx.Shake(0.4f); break;
             }
             if (e.Type == GameEventType.Catch && Versus)
