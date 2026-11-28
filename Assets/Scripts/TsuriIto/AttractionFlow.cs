@@ -330,6 +330,11 @@ namespace TsuriIto
         int debugChoice = -1;
         /// <summary>Space を押したのと同じ。choice = 0 / 1 ならモード選択でそれを選ぶ</summary>
         public void DebugNext(int choice = -1) { debugNext = true; if (choice >= 0) debugChoice = choice; }
+        /// <summary>右上の切り替えボタンを押したのと同じ（自動テスト用）</summary>
+        public void DebugToggleClientOnly() => ToggleClientOnly();
+        /// <summary>「← もどる」を押したのと同じ（自動テスト用）</summary>
+        public void DebugBack() { if (Current == Step.Server) GoTitle(); }
+        public bool DebugClientOnly => ClientOnly;
 
         // ---- ランキング（タイトルに来るたびに 1 回だけ受け取る）
         RankingEntry[] ranking;

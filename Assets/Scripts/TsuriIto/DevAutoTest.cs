@@ -115,6 +115,7 @@ namespace TsuriIto
                 }
             }
 
+            if (Environment.GetCommandLineArgs().Contains("-flowbuttons")) { FlowButtonsTest(prev); return; }
             if (Environment.GetCommandLineArgs().Contains("-attraction")) { AttractionStep(versus); return; }
             bool full = Environment.GetCommandLineArgs().Contains("-fullround");
             if (full)
@@ -135,6 +136,32 @@ namespace TsuriIto
             }
             for (int k = 1; k <= 6; k++) if (At(4f + k * 2.5f)) Capture("play" + k);
             if (t > (versus ? 25f : Environment.GetCommandLineArgs().Contains("-replay") ? 22.5f : 21f)) Application.Quit();
+        }
+
+        /// <summary>
+        /// -flowbuttons: タイトルと「じゅんび中」のボタンを試す。
+        /// 切り替え（クライアント完結 → サーバー）→ じゅんび中へ → 切り替え → もどる → タイトル。各所で撮って、状態をログに出す
+        /// </summary>
+        void FlowButtonsTest(float prev)
+        {
+            bool At(float s) => prev < s && t >= s;
+            var flow = AttractionFlow.I;
+            if (flow == null) return;
+            void Log(string what) => Debug.Log($"AutoTest buttons: {what} -> step={flow.Current} clientOnly={flow.DebugClientOnly} server={TsuriIto.Server.ScoreServer.Current.Name}");
+            if (At(3f)) { Log("start"); Capture("btn_title_start"); }
+            if (At(4f)) { flow.DebugToggleClientOnly(); Log("toggle1"); }
+            if (At(5f)) Capture("btn_title_toggled1");
+            if (At(6f)) { flow.DebugToggleClientOnly(); Log("toggle2"); }
+            if (At(7f)) Capture("btn_title_toggled2");
+            if (At(8f)) { flow.DebugNext(); }
+            if (At(9f)) { Log("server"); Capture("btn_server"); }
+            if (At(10f)) { flow.DebugBack(); Log("back"); }
+            if (At(11f)) { Log("after back"); Capture("btn_after_back"); }
+            if (At(12f)) { flow.DebugNext(); }
+            if (At(13f)) { Log("server again"); }
+            if (At(13.5f)) { flow.DebugToggleClientOnly(); Log("toggle on server"); }
+            if (At(14.5f)) { Capture("btn_server_toggled"); flow.DebugToggleClientOnly(); Log("toggle back"); }
+            if (t > 16f) Application.Quit();
         }
 
         /// <summary>アトラクションの流れを、係員がキーを押す代わりに進める</summary>

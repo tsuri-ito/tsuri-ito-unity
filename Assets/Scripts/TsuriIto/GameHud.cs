@@ -290,7 +290,8 @@ namespace TsuriIto
                 GUI.color = Color.white;
             }
             if (Session.Mode != SessionMode.Title) DrawCutIn();
-            if (toastTimer > 0) Outlined(new Rect(0, H - 110, W, 40), toast, 24, Color.white);
+            // タイトルでは「引き金を引いてスタート!」と重ならないよう、上に出す
+            if (toastTimer > 0) { bool title = Session.Mode == SessionMode.Title; Outlined(new Rect(0, title ? 30 : H - 110, title ? W - 340 : W, 40), toast, title ? 20 : 24, Color.white); }   // タイトルは右上のバッジを避ける
             if (recenterFlash > 0) Outlined(new Rect(0, H * 0.5f + 40, W, 40), recenterText, 28, Color.white);
             DrawControllerStatus();
         }
