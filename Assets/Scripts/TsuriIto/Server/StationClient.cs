@@ -54,6 +54,11 @@ namespace TsuriIto.Server
             catch (Exception e) { error = "station.json を読めません: " + e.Message; return false; }
             if (s == null) { error = "station.json が空です"; return false; }
             s.wsBaseUrl = (s.wsBaseUrl ?? "").Trim().TrimEnd('/');
+            // 接続先の URL をまるごと（wss://ホスト/api/v1/stations/{key}/ws）入れてしまったときは、ホストまでにする
+            int apiAt = s.wsBaseUrl.IndexOf("/api/", StringComparison.Ordinal);
+            if (apiAt > 0) { s.wsBaseUrl = s.wsBaseUrl.Substring(0, apiAt); Debug.Log("[Station] wsBaseUrl の /api/… を取り除きました（ホストまでで書いてください）"); }
+            int queryAt = s.wsBaseUrl.IndexOf('?');
+            if (queryAt > 0) s.wsBaseUrl = s.wsBaseUrl.Substring(0, queryAt).TrimEnd('/');
             s.apiBaseUrl = (s.apiBaseUrl ?? "").Trim().TrimEnd('/');
             s.stationKey = (s.stationKey ?? "").Trim();
             s.token = (s.token ?? "").Trim();

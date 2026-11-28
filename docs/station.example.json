@@ -1,0 +1,6 @@
+{
+  "wsBaseUrl": "wss://ここにAPIのホスト名",
+  "apiBaseUrl": "",
+  "stationKey": "ここにゲームPCのkey（例: shooting-pc1）",
+  "token": "ここにトークン"
+}

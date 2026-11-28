@@ -18,6 +18,8 @@ turi-ito-api の「ゲームPC向けプロトコル早見表」/ `docs/game/ゲ�
 - **ファイルが無ければ、サーバーなし（クライアントだけ）で動く**（エラーにしない）。タイトルの左上に「サーバーなし」と小さく出る
 - 中身がおかしいとき（ws:// で始まらない・key や token が空）は、タイトルの左上に理由を小さく出し、サーバーなしで動く
 - `apiBaseUrl` が空なら `wsBaseUrl` から作る（ws→http / wss→https）
+- `wsBaseUrl` は `wss://ホスト` まで。接続先の URL をまるごと（`…/api/v1/stations/{key}/ws`）書いてしまっても、`/api/` 以降は自動で取り除く
+- ひな形: [station.example.json](station.example.json)（値は空。コピーして persistentDataPath に `station.json` として置く）
 
 ### 接続
 
