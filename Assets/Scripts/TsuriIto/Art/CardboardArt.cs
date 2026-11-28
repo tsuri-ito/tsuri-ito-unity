@@ -118,6 +118,7 @@ namespace TsuriIto
         /// <summary>u: 0 = 尾 … 1 = 頭、v: 上下（全長 1 に対する割合）</summary>
         static bool InsideFish(FishSpecies sp, float u, float v)
         {
+            if (sp.IsJunk) return InsideJunk(sp, u, v);
             float halfH = sp.Aspect * 0.5f;
             float tailJoint = 0.2f;
             // 胴体
@@ -150,8 +151,73 @@ namespace TsuriIto
             return false;
         }
 
+        // ------------------------------------------------------------ ゴミ（長靴・空き缶・ビン）
+        /// <summary>u: 0 = 左 … 1 = 右、v: 上下（幅 1 に対する割合）</summary>
+        static bool InsideJunk(FishSpecies sp, float u, float v)
+        {
+            float halfH = sp.Aspect * 0.5f;
+            float jag = 0.02f * Mathf.Sin(u * 90f) + 0.015f * Mathf.Sin(u * 37f + 1f);   // ぼろぼろのふち
+            switch (sp.Pattern)
+            {
+                case FishPattern.Boot:
+                {
+                    // 筒（左寄り、上が破れてギザギザ）＋ 足（右へ伸びる、つま先は丸い）
+                    bool shaft = u > 0.12f && u < 0.56f && v > -halfH * 0.35f && v < halfH * 0.92f + jag * 2f;
+                    float toe = Mathf.Clamp01((u - 0.12f) / 0.84f);
+                    bool foot = u > 0.12f && v < -halfH * 0.2f && v > -halfH && u < 0.96f - Mathf.Pow(Mathf.Max(0, (-v - halfH * 0.2f) / (halfH * 0.8f) - 0.3f), 2f) * 0f
+                                && (u < 0.82f || Vector2.Distance(new Vector2(u, v), new Vector2(0.82f, -halfH * 0.6f)) < halfH * 0.42f);
+                    bool hole = Vector2.Distance(new Vector2(u, v), new Vector2(0.62f, -halfH * 0.55f)) < 0.035f;   // 穴
+                    return (shaft || foot) && !hole && toe >= 0;
+                }
+                case FishPattern.Can:
+                {
+                    // 円柱を横から見た形。へこみで少しゆがむ
+                    float dent = 0.04f * Mathf.Exp(-Mathf.Pow((v - halfH * 0.1f) / 0.12f, 2f));
+                    return u > 0.14f + dent + jag * 0.3f && u < 0.86f && Mathf.Abs(v) < halfH * 0.96f;
+                }
+                case FishPattern.Bottle:
+                {
+                    // 胴（左）→ 肩 → 首（右）。首の先は割れてギザギザ
+                    if (u > 0.04f && u < 0.62f) return Mathf.Abs(v) < halfH * 0.92f;
+                    if (u >= 0.62f && u < 0.76f) return Mathf.Abs(v) < Mathf.Lerp(halfH * 0.92f, halfH * 0.36f, (u - 0.62f) / 0.14f);
+                    return u < 0.94f + jag * 3f && Mathf.Abs(v) < halfH * 0.36f;
+                }
+            }
+            return false;
+        }
+
+        static Color PaintJunk(FishSpecies sp, float u, float v, float seed)
+        {
+            float halfH = sp.Aspect * 0.5f;
+            float k = Mathf.Clamp01(v / halfH * 0.5f + 0.5f);
+            Color c = Color.Lerp(sp.Belly, sp.Top, k);
+            float n = Mathf.PerlinNoise(u * 18f + seed, v * 18f);
+            switch (sp.Pattern)
+            {
+                case FishPattern.Boot:
+                    if (v < -halfH * 0.82f) c = new Color(0.08f, 0.08f, 0.08f);                        // 靴底
+                    if (n > 0.68f) c = Color.Lerp(c, sp.Accent, 0.7f);                                    // 泥・はがれ
+                    if (Mathf.Abs(u - 0.34f) < 0.012f && v > 0) c *= 0.6f;                              // しわ
+                    break;
+                case FishPattern.Can:
+                    if (Mathf.Abs(v) < halfH * 0.35f) c = Color.Lerp(sp.Accent, new Color(0.9f, 0.85f, 0.8f), Mathf.PerlinNoise(u * 6f, v * 6f) * 0.5f);   // 色あせたラベル
+                    if (Mathf.Abs(Mathf.Abs(v) - halfH * 0.9f) < halfH * 0.04f) c *= 0.7f;              // ふちの段
+                    if (n > 0.62f) c = Color.Lerp(c, new Color(0.55f, 0.28f, 0.12f), 0.75f);              // さび
+                    c += Color.white * 0.18f * Mathf.Clamp01(1f - Mathf.Abs(u - 0.32f) * 14f);           // 金属のつや
+                    break;
+                case FishPattern.Bottle:
+                    c += Color.white * 0.25f * Mathf.Clamp01(1f - Mathf.Abs(v - halfH * 0.45f) * 18f);  // ガラスのつや
+                    if (u > 0.15f && u < 0.5f && Mathf.Abs(v) < halfH * 0.5f && n > 0.35f) c = Color.Lerp(sp.Accent, new Color(0.6f, 0.55f, 0.4f), n);   // はがれかけのラベル
+                    if (n > 0.75f) c *= 0.75f;                                                           // 汚れ
+                    break;
+            }
+            float grain = Mathf.PerlinNoise(u * 300f, v * 300f) * 0.08f - 0.04f;
+            return c + new Color(grain, grain, grain);
+        }
+
         static Color PaintFish(FishSpecies sp, float u, float v, float seed)
         {
+            if (sp.IsJunk) return PaintJunk(sp, u, v, seed);
             float halfH = sp.Aspect * 0.5f;
             float k = Mathf.Clamp01(v / halfH * 0.5f + 0.5f);          // 0 = 腹 … 1 = 背
             Color c = Color.Lerp(sp.Belly, sp.Top, Mathf.SmoothStep(0.15f, 0.85f, k));

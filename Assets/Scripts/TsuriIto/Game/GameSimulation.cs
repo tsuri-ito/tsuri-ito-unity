@@ -45,6 +45,7 @@ namespace TsuriIto
         {
             foreach (var p in State.Players) { p.Score = 0; p.Catches = 0; p.Combo = 0; p.Misses = 0; p.LastCatchTime = -99f; }
             State.Nets.Clear();
+            junkTimer = 1.5f;
             State.Phase = GamePhase.Countdown;
             State.Countdown = 3f;
             State.TimeLeft = Balance.RoundSeconds;
@@ -139,6 +140,8 @@ namespace TsuriIto
                 if (MaguroCount < Balance.MaxMaguro) SpawnSchool(Maguro);
             }
 
+            if (playing) SpawnJunk(dt, stage);
+
             spawnTimer -= dt;
             if (spawnTimer > 0) return;
 
@@ -153,7 +156,7 @@ namespace TsuriIto
 
             int max = stage == RoundStage.Calm ? Balance.CalmMaxFish : Balance.MaxFish;
             // 去っていくイワシは数に入れない
-            int count = State.Fish.Count - State.Fish.FindAll(f => f.Species == FishSpecies.Iwashi.Id).Count;
+            int count = State.Fish.FindAll(f => f.Species != FishSpecies.Iwashi.Id && !FishSpecies.Get(f.Species).IsJunk).Count;
             float interval = Balance.SpawnInterval * (stage == RoundStage.Calm ? Balance.CalmSpawnSlowdown : 1f);
             if (count >= max) return;
             spawnTimer = interval * (0.6f + (float)rng.NextDouble() * 0.8f);
@@ -164,6 +167,28 @@ namespace TsuriIto
             int maxMaguro = playing ? Balance.MaxMaguro : 1;
             if (sp.Pattern == FishPattern.Maguro && MaguroCount >= maxMaguro) sp = FishSpecies.All[0];
             SpawnSchool(sp);
+        }
+
+        float junkTimer = 1.5f;
+
+        /// <summary>ゴミ（長靴・空き缶・ビン）を上から落とす。数と間隔は段階しだい（Balance.JunkRate）</summary>
+        void SpawnJunk(float dt, RoundStage stage)
+        {
+            junkTimer -= dt;
+            if (junkTimer > 0) return;
+            var (max, interval) = Balance.JunkRate(stage);
+            junkTimer = interval * (0.7f + (float)rng.NextDouble() * 0.6f);
+            if (State.Fish.FindAll(f => FishSpecies.Get(f.Species).IsJunk).Count >= max) return;
+            var sp = FishSpecies.Junk[rng.Next(FishSpecies.Junk.Length)];
+            float z = Mathf.Lerp(Balance.SwimZMin, Balance.SwimZMin + 6f, (float)rng.NextDouble());
+            float hw = OceanStage.HalfWidthAt(z);
+            float x = Mathf.Lerp(-hw * 0.85f, hw * 0.85f, (float)rng.NextDouble());
+            float y = Origin.y + hw * 0.56f + sp.Length;
+            State.Fish.Add(new FishData
+            {
+                Id = nextFishId++, Species = sp.Id, Hp = 1, Dir = (sbyte)(rng.Next(2) == 0 ? 1 : -1), Speed = sp.Speed * (float)rng.NextDouble(),
+                Rise = -Balance.JunkFallSpeed * (0.8f + (float)rng.NextDouble() * 0.4f), BaseY = y, Phase = (float)rng.NextDouble() * 6f, Pos = new Vector3(x, y, z),
+            });
         }
 
         void SpawnSchool(FishSpecies sp)
@@ -235,7 +260,7 @@ namespace TsuriIto
                 float hw = OceanStage.HalfWidthAt(p.z);
                 float limit = hw + sp.Length * 1.5f + 2f;
                 // 出発点（画面の外）にいるあいだは消さない。進む向きの先で画面の外に出たら消す
-                if (p.x * f.Dir > limit || p.y > Origin.y + hw * 0.56f + 4f) State.Fish.RemoveAt(i);
+                if (p.x * f.Dir > limit || p.y > Origin.y + hw * 0.56f + 4f || p.y < -7f) State.Fish.RemoveAt(i);   // 下は、落ちたゴミ
             }
         }
 
@@ -279,15 +304,19 @@ namespace TsuriIto
         /// <summary>どの魚にも当たらなかった：外した回数が増えるほど大きくひく（0 点より下にはしない）</summary>
         void OnMiss(NetData net)
         {
+            // 外しても減点しない（連打はゴミを取ってしまうことで不利になる）
             if (State.Phase != GamePhase.Playing) return;
             var p = State.GetPlayer(net.Owner);
             if (p == null) return;
             p.Misses++;
+            return;
+#pragma warning disable CS0162
             int pts = Mathf.Min(Balance.MissPenalty(p.Misses), p.Score);   // 実際にひいた点（0 点より下にはしない）
             p.Score -= pts;
             p.Combo = 0;
             // FishId に何回目か、Points に実際にひいた点（内訳の合計がスコアと合うように）
             AddEvent(GameEventType.Miss, net.Owner, 0, (ushort)Mathf.Min(p.Misses, 65535), -pts, net.Pos);
+#pragma warning restore CS0162
         }
 
         void OnHit(NetData net, FishData f)
@@ -295,6 +324,15 @@ namespace TsuriIto
             var sp = FishSpecies.Get(f.Species);
             var p = State.GetPlayer(net.Owner);
             bool scoring = State.Phase == GamePhase.Playing;
+            if (sp.IsJunk)
+            {
+                // ゴミを取ってしまった：一律マイナス、コンボも切れる
+                State.Fish.Remove(f);
+                int pts = scoring ? sp.Points : 0;
+                if (p != null) { p.Score += pts; p.Combo = 0; }
+                AddEvent(GameEventType.Junk, net.Owner, f.Species, f.Id, pts, f.Pos);
+                return;
+            }
             if (f.Hp > 1)
             {
                 f.Hp--;

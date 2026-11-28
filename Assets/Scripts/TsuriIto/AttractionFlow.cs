@@ -78,6 +78,7 @@ namespace TsuriIto
             Session.ClearParticipants();
             Active = true;
             Go(Step.Title);
+            FetchRanking();
         }
 
         void Update()
@@ -128,7 +129,8 @@ namespace TsuriIto
                     break;
 
                 case Step.Server:
-                    if ((serverReplied && stepTime >= ServerMinSeconds) || stepTime >= ServerTimeout || (keyNext && stepTime > 0.3f)) Go(Step.Calib1);
+                    bool offline = ScoreServer.Current is OfflineScoreServer;   // サーバーなし（クライアントだけ）なら待たない
+                    if ((serverReplied && stepTime >= (offline ? 0.6f : ServerMinSeconds)) || stepTime >= ServerTimeout || (keyNext && stepTime > 0.3f)) Go(Step.Calib1);
                     break;
 
                 case Step.Calib1:
@@ -239,6 +241,35 @@ namespace TsuriIto
         /// <summary>Space を押したのと同じ。choice = 0 / 1 ならモード選択でそれを選ぶ</summary>
         public void DebugNext(int choice = -1) { debugNext = true; if (choice >= 0) debugChoice = choice; }
 
+        // ---- ランキング（タイトルに来るたびに 1 回だけ受け取る）
+        RankingEntry[] ranking;
+        string rankingNote;
+        bool rankingLoading;
+        int rankingSeq;
+        const int RankingCount = 5;
+
+        void FetchRanking()
+        {
+            rankingLoading = true; rankingNote = null;
+            int seq = ++rankingSeq;
+            try
+            {
+                ScoreServer.Current.RequestRanking(RankingCount, (entries, note) =>
+                {
+                    if (seq != rankingSeq) return;
+                    rankingLoading = false;
+                    ranking = entries;
+                    rankingNote = note ?? ((entries == null || entries.Length == 0) ? "まだ記録がありません" : null);
+                });
+            }
+            catch (System.Exception e)
+            {
+                // 受け取れなくてもエラーにはしない（小さく知らせるだけ）
+                rankingLoading = false; ranking = null; rankingNote = "ランキングを取得できませんでした";
+                Debug.LogWarning("[ScoreServer] ランキング: " + e.Message);
+            }
+        }
+
         void Flash(string s) { calibFlash = s; calibFlashT = 0.8f; }
 
         static bool MouseClicked()
@@ -330,11 +361,38 @@ namespace TsuriIto
         void DrawTitle(GameHud hud)
         {
             float bob = Mathf.Sin(Time.time * 2f) * 6f;
-            hud.Outlined(new Rect(0, 120 + bob, W, 130), "マグロ銃 つりいと", 100, new Color(1f, 0.9f, 0.6f));
-            hud.Outlined(new Rect(0, 245, W, 44), "段ボールの海で、網を撃って魚をつかまえろ!", 30, Color.white);
+            hud.Outlined(new Rect(0, 90 + bob, W, 130), "マグロ銃 つりいと", 100, new Color(1f, 0.9f, 0.6f));
+            hud.Outlined(new Rect(0, 215, W, 44), "段ボールの海で、網を撃って魚をつかまえろ!", 30, Color.white);
+            DrawRanking(hud, new Rect(W * 0.5f - 290, 300, 580, 250));
             float p = Pulse(5f);
-            hud.Outlined(new Rect(0, 430, W, 80), "引き金を引いてスタート!", Mathf.RoundToInt(52 + p * 8), Color.Lerp(Color.white, new Color(1f, 0.85f, 0.3f), p));
+            hud.Outlined(new Rect(0, 565, W, 80), "引き金を引いてスタート!", Mathf.RoundToInt(50 + p * 8), Color.Lerp(Color.white, new Color(1f, 0.85f, 0.3f), p));
             hud.Outlined(new Rect(0, H - 60, W, 30), "係員の方: Space / Enter でも進めます。Tab で係員用メニュー", 18, new Color(1, 1, 1, 0.6f));
+        }
+
+        /// <summary>タイトルのランキング（上位 5 件）。無い・取れないときは小さく一言</summary>
+        void DrawRanking(GameHud hud, Rect r)
+        {
+            GUI.Box(r, GUIContent.none, panel);
+            hud.Outlined(new Rect(r.x, r.y + 4, r.width, 40), "ランキング", 30, new Color(1f, 0.9f, 0.5f));
+            var st = new GUIStyle(label) { fontSize = 22, wordWrap = false, alignment = TextAnchor.MiddleLeft };
+            var stR = new GUIStyle(st) { alignment = TextAnchor.MiddleRight };
+            float y = r.y + 50;
+            if (rankingLoading) GUI.Label(new Rect(r.x + 30, y, r.width - 60, 30), "読み込み中…", small);
+            else if (ranking != null)
+            {
+                string[] medal = { "<color=#c08000>1</color>", "<color=#808080>2</color>", "<color=#a0522d>3</color>", "4", "5" };
+                for (int i = 0; i < ranking.Length && i < RankingCount; i++)
+                {
+                    var e = ranking[i];
+                    string mode = e.mode == "dual" ? " <size=15>（二丁拳銃）</size>" : e.mode == "versus" ? " <size=15>（対戦）</size>" : "";
+                    GUI.Label(new Rect(r.x + 30, y, 40, 34), $"<b>{(i < medal.Length ? medal[i] : (i + 1).ToString())}</b>", st);
+                    GUI.Label(new Rect(r.x + 70, y, r.width * 0.6f, 34), $"{e.name} さん{mode}", st);
+                    GUI.Label(new Rect(r.x, y, r.width - 30, 34), $"<b>{e.score}</b> 点", stR);
+                    y += 36;
+                }
+            }
+            if (!string.IsNullOrEmpty(rankingNote))
+                GUI.Label(new Rect(r.x + 20, r.yMax - 30, r.width - 40, 24), rankingNote, new GUIStyle(small) { fontSize = 15, alignment = TextAnchor.MiddleRight });
         }
 
         void DrawServer(GameHud hud)
@@ -351,7 +409,7 @@ namespace TsuriIto
                 GUILayout.Label("<b>次の参加者</b>", label);
                 for (int i = 0; i < 2; i++) if (participants[i] != null) GUILayout.Label($"{i + 1}P  <b>{participants[i].name}</b> さん", label);
             }
-            else GUILayout.Label(serverReplied ? "参加者の情報はありません（名前なしで遊びます）" : "参加者の情報を受け取っています…", label);
+            else GUILayout.Label(ScoreServer.Current is OfflineScoreServer ? "サーバーなしで遊びます" : serverReplied ? "参加者の情報はありません（名前なしで遊びます）" : "参加者の情報を受け取っています…", label);
             GUILayout.EndArea();
         }
 
@@ -450,7 +508,7 @@ namespace TsuriIto
             GUILayout.Label("照準がずれたら: 銃を画面のまんなかに向けて、引き金を 1 秒長押し", small);
             if (versus) GUILayout.Label($"<b>1P {NameOf(0)}</b> さんはオレンジ、<b>2P {NameOf(1)}</b> さんは水色の網だよ", small);
             if (dual) GUILayout.Label("<b>二丁拳銃</b>: 両手で撃てるぶん、最後のスコアは<b>半分</b>になるよ", small);
-            GUILayout.Label("<color=#a01000>外すと点数が減るよ! 外すたびにどんどん大きく減るので、よく狙って撃とう</color>", small);
+            GUILayout.Label($"<color=#a01000>上から落ちてくる<b>長靴・空き缶・ビン</b>を取ると {Balance.JunkPoints} 点! よく狙って撃とう</color>", small);
             GUILayout.EndArea();
             hud.DrawFishLegend(new Rect(W * 0.55f + 20, 110, W * 0.45f - 60, 260));
             float p = Pulse(5f);

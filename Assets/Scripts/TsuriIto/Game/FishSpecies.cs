@@ -3,7 +3,7 @@ using UnityEngine;
 namespace TsuriIto
 {
     /// <summary>魚の絵柄（手続き生成するときの模様）</summary>
-    public enum FishPattern { Tai, Shimaaji, Buri, Okoze, Maguro, Iwashi }
+    public enum FishPattern { Tai, Shimaaji, Buri, Okoze, Maguro, Iwashi, Boot, Can, Bottle }
 
     /// <summary>
     /// 魚 1 種類ぶんの設定。ゲームバランスはここ（All）の数値を変えれば調整できる。docs/game-design.md 2章
@@ -24,6 +24,8 @@ namespace TsuriIto
         public FishPattern Pattern;
         public Color Top, Belly, Accent;
         public int SchoolSize = 1;  // 群れの最大数
+        /// <summary>ゴミ（長靴・空き缶・ビン）：上からゆっくり落ちてくる。網に入れてしまうと Points（マイナス）</summary>
+        public bool IsJunk => Points < 0;
 
         public static readonly FishSpecies[] All =
         {
@@ -46,6 +48,16 @@ namespace TsuriIto
             new FishSpecies { Id = 5, Key = "iwashi", Name = "イワシ", Hp = 1, Points = 20, Speed = 9f, Length = 1.3f, Aspect = 0.24f,
                 SpawnWeight = 0, DepthRange = new Vector2(-4.2f, 5f), Wiggle = 0.25f, Pattern = FishPattern.Iwashi, SchoolSize = 10,
                 Top = new Color(0.22f, 0.38f, 0.58f), Belly = new Color(0.90f, 0.93f, 0.96f), Accent = new Color(0.10f, 0.14f, 0.22f) },
+            // ゴミ：ふだんの出方（SpawnWeight）では出ず、GameSimulation が上から落とす。とってしまうと一律 -300 点
+            new FishSpecies { Id = 6, Key = "boot", Name = "ボロボロの長靴", Hp = 1, Points = Balance.JunkPoints, Speed = 0.35f, Length = 2.5f, Aspect = 0.95f,
+                SpawnWeight = 0, Wiggle = 0.15f, Pattern = FishPattern.Boot,
+                Top = new Color(0.26f, 0.32f, 0.22f), Belly = new Color(0.16f, 0.18f, 0.14f), Accent = new Color(0.55f, 0.42f, 0.28f) },
+            new FishSpecies { Id = 7, Key = "can", Name = "ボロボロの空き缶", Hp = 1, Points = Balance.JunkPoints, Speed = 0.35f, Length = 1.5f, Aspect = 1.35f,
+                SpawnWeight = 0, Wiggle = 0.15f, Pattern = FishPattern.Can,
+                Top = new Color(0.72f, 0.74f, 0.76f), Belly = new Color(0.50f, 0.52f, 0.55f), Accent = new Color(0.72f, 0.20f, 0.16f) },
+            new FishSpecies { Id = 8, Key = "bottle", Name = "割れたビン", Hp = 1, Points = Balance.JunkPoints, Speed = 0.35f, Length = 2.3f, Aspect = 0.42f,
+                SpawnWeight = 0, Wiggle = 0.15f, Pattern = FishPattern.Bottle,
+                Top = new Color(0.30f, 0.55f, 0.32f), Belly = new Color(0.18f, 0.36f, 0.22f), Accent = new Color(0.85f, 0.80f, 0.62f) },
         };
 
         public static FishSpecies Get(int id) => All[Mathf.Clamp(id, 0, All.Length - 1)];
@@ -62,6 +74,7 @@ namespace TsuriIto
         }
 
         public static FishSpecies Iwashi => All[5];
+        public static readonly FishSpecies[] Junk = { All[6], All[7], All[8] };
     }
 
     /// <summary>ゲーム全体の調整値</summary>
@@ -79,7 +92,19 @@ namespace TsuriIto
         public static readonly float[] ComboMultiplier = { 1f, 1.2f, 1.5f, 2f };
         public const float SwimZMin = 9f, SwimZMax = 22f;
 
-        // ---- 外したときのマイナス（連打しすぎないように）。n 回目に外すと MissPenaltyFirst × MissPenaltyGrowth^(n-1) 点ひく
+        // ---- ゴミ（長靴・空き缶・ビン）。上からゆっくり落ちてくる。網に入れると一律マイナス
+        public const int JunkPoints = -300;
+        public const float JunkFallSpeed = 0.75f;   // m/s
+        /// <summary>段階ごとの、画面にいるゴミの上限と、出る間隔（秒）。イワシの大群のあいだは出さない</summary>
+        public static (int max, float interval) JunkRate(RoundStage st) => st switch
+        {
+            RoundStage.Calm => (9, 0.73f),
+            RoundStage.Normal => (15, 0.4f),
+            RoundStage.Storm => (0, 99f),
+            _ => (15, 0.37f),
+        };
+
+        // ---- 外したときのマイナス（いまは使っていない。外しても減点しない）（連打しすぎないように）。n 回目に外すと MissPenaltyFirst × MissPenaltyGrowth^(n-1) 点ひく
         // 1 回目 -20、5 回目 -61、10 回目 -247、15 回目 -996（はじめはゆるやか、だんだん急に）
         public const float MissPenaltyFirst = 20f;
         public static readonly float MissPenaltyGrowth = Mathf.Pow(50f, 1f / 14f);   // 15 回目で 20 × 50 = 1000

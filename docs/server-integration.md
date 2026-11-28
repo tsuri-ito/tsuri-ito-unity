@@ -39,6 +39,7 @@ public interface IScoreServer
     string Name { get; }                                          // 画面に出す名前（例: "大会サーバー"）
     void RequestPlayers(int count, Action<ServerPlayer[]> done);  // 名前を count 人ぶん
     void SubmitResult(RoundResult result, Action<bool, string> done);   // 結果を送る（成功 / 失敗と理由）
+    void RequestRanking(int count, Action<RankingEntry[], string> done); // ランキング（上位 count 件）
 }
 ```
 
@@ -142,3 +143,12 @@ Builds/TsuriIto.app/Contents/MacOS/TsuriIto -autotest /tmp/shots -versus -shortr
 
 - ボットが 1P・2P で 10 秒遊び、名前が「テスト太郎」「テスト花子」になる
 - 終わると、ログ（`~/Library/Logs/DefaultCompany/TsuriIto/Player.log`）に `[ScoreServer] 仮サーバーへ送信: {...}` が出る
+
+## 6. ランキング
+
+- タイトルに来るたびに 1 回 `RequestRanking(5, done)` を呼ぶ。`done(entries, note)` の `entries` は点数の高い順（`RankingEntry`: `name` / `score` / `mode`（solo・dual・versus）/ `at`）
+- `entries` が空・null でもエラーにしない。`note` に一言（例「まだ記録がありません」）を入れると、ランキングの枠の隅に小さく出る
+- 例外を投げた・返事が無いときも、タイトルは普通に出る（「ランキングを取得できませんでした」と小さく出す）
+- サーバーが無いとき（`OfflineScoreServer`）は、この端末の記録（`LocalScores`、`persistentDataPath/local_scores.json`、最大 500 件）から作る。ゲーム側はサーバーの有無に関係なく、毎ラウンドこの端末にも記録している
+- スコアは最終スコア（二丁拳銃は半分）。ゴミを取ると −300 なので、マイナスのスコアもありうる
+

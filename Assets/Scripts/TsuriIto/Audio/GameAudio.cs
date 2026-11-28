@@ -9,7 +9,7 @@ namespace TsuriIto
     {
         public AudioClip Fire, Hit, Catch, Combo, Fanfare, Warning, Beep, BeepHigh, Whistle, Gong, Tick, Bubble, Click;
         /// <summary>カットインの「ジャーン!」、イワシの群れの「ザザーッ」、マグロ登場のテーマ</summary>
-        public AudioClip Sting, Rush, MaguroTheme;
+        public AudioClip Sting, Rush, MaguroTheme, Sad;
         AudioClip music, musicTense, musicStorm, ambience;
 
         AudioSource[] sfx;
@@ -28,7 +28,7 @@ namespace TsuriIto
             BeepHigh = SoundSynth.Beep(1320f, 0.3f); Whistle = SoundSynth.Whistle(); Gong = SoundSynth.Gong();
             Tick = SoundSynth.Tick(); Bubble = SoundSynth.Bubble(); Click = SoundSynth.Click();
             music = SoundSynth.Music(false); musicTense = SoundSynth.Music(true); ambience = SoundSynth.Ambience();
-            Sting = SoundSynth.Sting(); Rush = SoundSynth.Rush(); MaguroTheme = SoundSynth.MaguroTheme(); musicStorm = SoundSynth.MusicStorm();
+            Sting = SoundSynth.Sting(); Sad = SoundSynth.Sad(); Rush = SoundSynth.Rush(); MaguroTheme = SoundSynth.MaguroTheme(); musicStorm = SoundSynth.MusicStorm();
 
             sfx = new AudioSource[12];
             for (int i = 0; i < sfx.Length; i++) sfx[i] = NewSource(false);

@@ -62,7 +62,7 @@ namespace TsuriIto
         readonly Texture2D[] netTex = new Texture2D[4];
         readonly Texture2D[] ringTex = new Texture2D[4];
         readonly Material[] ropeMat = new Material[4];
-        Texture2D stickTex, shadowTex, auraTex;
+        Texture2D stickTex, shadowTex, auraTex, junkAuraTex;
         int lastEventSeq = -1;
         float localPulse;      // 自分の照準のぷにっと（撃った・当てた）
         bool localHitMark;
@@ -210,6 +210,15 @@ namespace TsuriIto
                 if (e.Player == LocalPlayerId) PulseLocalCrosshair(1f);
                 if (e.Player == SecondLocalPlayerId) PulseSecondLocalCrosshair(1f);
             }
+            else if (e.Type == GameEventType.Junk && fish.TryGetValue(e.FishId, out var j))
+            {
+                // ゴミ：網に絡まって落ちる（魚と同じ演出）。紙吹雪ではなく、灰色のもや
+                Fx.I?.HitBurst(j.root.position, new Color(0.45f, 0.45f, 0.5f));
+                Destroy(j.shadow.gameObject);
+                var anim = j.root.gameObject.AddComponent<CaughtFishAnim>();
+                anim.Begin(NetTex(e.Player), j.data.Dir);
+                fish.Remove(e.FishId);
+            }
             else if (e.Type == GameEventType.Hit && fish.TryGetValue(e.FishId, out var h))
             {
                 h.hitShake = 0.45f;
@@ -239,15 +248,17 @@ namespace TsuriIto
                 if (mv.sqrMagnitude > 1e-6f && mv.sqrMagnitude < 4f)
                 {
                     float want = Mathf.Atan2(mv.y, Mathf.Abs(mv.x) + 1e-4f) * Mathf.Rad2Deg;
-                    if (sp.Pattern != FishPattern.Iwashi) want *= 0.3f;   // ふつうの魚はゆらゆら分は少しだけ
-                    v.tilt = Mathf.Lerp(v.tilt, Mathf.Clamp(want, -40f, 40f), 1f - Mathf.Exp(-8f * dt));
+                    if (sp.IsJunk) want = Mathf.Sin(Time.time * 0.9f + v.data.Id) * 35f;   // ゴミはくるくる、ゆっくり回りながら落ちる
+                    else if (sp.Pattern != FishPattern.Iwashi) want *= 0.3f;   // ふつうの魚はゆらゆら分は少しだけ
+                    v.tilt = Mathf.Lerp(v.tilt, Mathf.Clamp(want, -40f, 40f), 1f - Mathf.Exp(-(sp.IsJunk ? 2f : 8f) * dt));
                 }
                 v.lastTarget = v.target;
                 if (v.aura != null)
                 {
                     // マグロ：金色の輪がゆっくり回りながら、どくん、どくん
                     float beat = 1f + Mathf.Pow(Mathf.Abs(Mathf.Sin(Time.time * 3.2f)), 6f) * 0.18f;
-                    v.aura.localScale = new Vector3(sp.Length * 1.35f, sp.Length * 0.85f, 1) * beat;
+                    v.aura.localScale = sp.IsJunk ? Vector3.one * sp.Length * 1.25f * (1f + Mathf.Sin(Time.time * 2f + v.data.Id) * 0.06f)
+                                                  : new Vector3(sp.Length * 1.35f, sp.Length * 0.85f, 1) * beat;
                     v.aura.localRotation = Quaternion.Euler(0, 0, Time.time * 40f);
                 }
 
@@ -285,7 +296,7 @@ namespace TsuriIto
             }
 
             MaguroOnScreen.Clear();
-            foreach (var v in fish.Values) if (v.aura != null) MaguroOnScreen.Add(v.root);
+            foreach (var v in fish.Values) if (v.aura != null && !FishSpecies.Get(v.data.Species).IsJunk) MaguroOnScreen.Add(v.root);
             UpdateSwarm(dt);
 
             foreach (var n in nets.Values)
@@ -406,13 +417,20 @@ namespace TsuriIto
                 stickTex.Apply();
             }
             // イワシの大群は割りばしなし（何百本も吊るすと画面が棒だらけになる）
-            if (sp.Pattern != FishPattern.Iwashi)
+            if (sp.Pattern != FishPattern.Iwashi && !sp.IsJunk)   // ゴミは上から落ちてくるので棒なし
             {
                 var stick = CardboardArt.Card("Stick", stickTex, new Vector2(0.07f, stickLen), body, 0f);
                 stick.transform.localPosition = new Vector3(0, h * 0.35f + stickLen * 0.5f, 0.05f);
             }
             Transform aura = null;
-            if (sp.Pattern == FishPattern.Maguro)
+            if (sp.IsJunk)
+            {
+                // ゴミ：くすんだ紫がかった灰色のもや（取ると減点、の目印）
+                junkAuraTex ??= CardboardArt.Circle(new Color(0.35f, 0.28f, 0.4f, 0.35f), new Color(0.45f, 0.35f, 0.5f, 0.6f), 0.08f);
+                aura = CardboardArt.Card("JunkAura", junkAuraTex, Vector2.one, body, 0.2f).transform;
+                aura.localPosition = new Vector3(0, 0, 0.12f);
+            }
+            else if (sp.Pattern == FishPattern.Maguro)
             {
                 auraTex ??= CardboardArt.Circle(new Color(1f, 0.85f, 0.2f, 0.28f), new Color(1f, 0.95f, 0.5f, 0.95f), 0.1f);
                 aura = CardboardArt.Card("MaguroAura", auraTex, Vector2.one, body, 0.4f).transform;

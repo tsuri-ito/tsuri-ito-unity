@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
 
@@ -66,6 +67,18 @@ namespace TsuriIto.Server
         public PlayerResult[] players = Array.Empty<PlayerResult>();
     }
 
+    /// <summary>ランキングの 1 行</summary>
+    [Serializable]
+    public class RankingEntry
+    {
+        public string name = "";
+        public int score;
+        /// <summary>"solo" / "dual" / "versus"</summary>
+        public string mode = "";
+        /// <summary>遊んだ時刻（ISO 8601、UTC）</summary>
+        public string at = "";
+    }
+
     /// <summary>外部サーバーとのやりとり。どのメソッドも Unity のメインスレッドで呼ばれ、コールバックもメインスレッドで呼ぶこと</summary>
     public interface IScoreServer
     {
@@ -81,6 +94,12 @@ namespace TsuriIto.Server
 
         /// <summary>ラウンドの結果を送る。done(true) = 送れた、done(false) = 送れなかった（error に理由）</summary>
         void SubmitResult(RoundResult result, Action<bool, string> done);
+
+        /// <summary>
+        /// ランキング（上位 count 件、点数の高い順）を受け取る。done(entries, note)。
+        /// entries が null / 空でもエラーにしない（note に「まだ記録がありません」など、画面の隅に小さく出す一言）
+        /// </summary>
+        void RequestRanking(int count, Action<RankingEntry[], string> done);
     }
 
     /// <summary>今使うサーバー。サーバーができたら、起動時にここへ本物の実装を入れる</summary>
@@ -100,6 +119,13 @@ namespace TsuriIto.Server
         public static string OutboxDir => ScoreOutbox.Dir;
 
         public void RequestPlayers(int count, Action<ServerPlayer[]> done) => done?.Invoke(null);
+
+        /// <summary>サーバーが無いので、この端末で遊んだ記録からランキングを作る</summary>
+        public void RequestRanking(int count, Action<RankingEntry[], string> done)
+        {
+            var top = LocalScores.Top(count);
+            done?.Invoke(top, top.Length == 0 ? "まだ記録がありません" : "サーバー未接続のため、この端末の記録です");
+        }
 
         public void SubmitResult(RoundResult result, Action<bool, string> done)
         {
@@ -187,10 +213,53 @@ namespace TsuriIto.Server
             done?.Invoke(list);
         }
 
+        public void RequestRanking(int count, Action<RankingEntry[], string> done)
+        {
+            var top = LocalScores.Top(count);
+            done?.Invoke(top, top.Length == 0 ? "まだ記録がありません（仮サーバー）" : null);
+        }
+
         public void SubmitResult(RoundResult result, Action<bool, string> done)
         {
             Debug.Log("[ScoreServer] 仮サーバーへ送信: " + JsonUtility.ToJson(result));
             done?.Invoke(true, null);
+        }
+    }
+
+    /// <summary>
+    /// この端末で遊んだ記録（サーバーがあってもなくても、毎ラウンド保存する）。サーバーが無いときのランキングに使う。
+    /// 保存先: persistentDataPath/local_scores.json（最大 500 件）
+    /// </summary>
+    public static class LocalScores
+    {
+        [Serializable] class Store { public List<RankingEntry> entries = new List<RankingEntry>(); }
+        static string PathOf => Path.Combine(Application.persistentDataPath, "local_scores.json");
+        const int Keep = 500;
+
+        static Store Load()
+        {
+            try { return File.Exists(PathOf) ? JsonUtility.FromJson<Store>(File.ReadAllText(PathOf)) ?? new Store() : new Store(); }
+            catch { return new Store(); }
+        }
+
+        public static void Add(RoundResult r)
+        {
+            try
+            {
+                var st = Load();
+                foreach (var p in r.players) st.entries.Add(new RankingEntry { name = p.name, score = p.score, mode = r.mode, at = r.endedAt });
+                st.entries.Sort((a, b) => b.score.CompareTo(a.score));
+                if (st.entries.Count > Keep) st.entries.RemoveRange(Keep, st.entries.Count - Keep);
+                File.WriteAllText(PathOf, JsonUtility.ToJson(st));
+            }
+            catch (Exception e) { Debug.LogWarning("[ScoreServer] この端末の記録を保存できませんでした: " + e.Message); }
+        }
+
+        public static RankingEntry[] Top(int n)
+        {
+            var st = Load();
+            st.entries.Sort((a, b) => b.score.CompareTo(a.score));
+            return st.entries.GetRange(0, Mathf.Min(n, st.entries.Count)).ToArray();
         }
     }
 }

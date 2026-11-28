@@ -253,6 +253,7 @@ namespace TsuriIto
                 }).ToArray(),
             };
             LastResult = result;
+            LocalScores.Add(result);   // サーバーがあってもなくても、この端末にも記録する（ランキング用）
             var server = ScoreServer.Current;
             SubmitState = SubmitStatus.Sending;
             server.SubmitResult(result, (ok, error) =>
@@ -429,7 +430,7 @@ namespace TsuriIto
             bool mine = IsLocalPlayer(e.Player);
             if (Mode == SessionMode.Solo)
             {
-                if (e.Type == GameEventType.Catch && e.Points > 0 && e.Player < speciesTally.Length) speciesTally[e.Player][Mathf.Clamp(e.Species, 0, FishSpecies.All.Length - 1)]++;
+                if ((e.Type == GameEventType.Catch && e.Points > 0 || e.Type == GameEventType.Junk) && e.Player < speciesTally.Length) speciesTally[e.Player][Mathf.Clamp(e.Species, 0, FishSpecies.All.Length - 1)]++;
                 if (e.Type == GameEventType.RoundEnd) SubmitLocalRoundResult();
             }
             switch (e.Type)
@@ -463,7 +464,12 @@ namespace TsuriIto
                     break;
                 case GameEventType.SardineLeave: Audio.Play(Audio.Whistle, 0.6f, 1.3f); break;
                 case GameEventType.RoundStart: Audio.Play(Audio.Whistle, 0.9f); break;
-                case GameEventType.Miss: if (mine) Audio.Play(Audio.Hit, 0.5f, 0.55f, pan); break;   // 低い「ぼこっ」
+                case GameEventType.Junk:
+                    // ゴミを取ってしまった：残念なラッパ + 画面がゆれる
+                    Audio.Play(Audio.Sad, mine ? 1f : 0.6f, 1f, pan);
+                    Audio.Play(Audio.Hit, 0.8f, 0.5f, pan);
+                    Stage.CamFx.Shake(mine ? 0.45f : 0.15f);
+                    break;
                 case GameEventType.RoundEnd: Audio.Play(Audio.Gong, 1f); Stage.CamFx.Shake(0.4f); break;
             }
             if (e.Type == GameEventType.Catch && Versus)

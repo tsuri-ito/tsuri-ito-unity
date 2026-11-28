@@ -34,10 +34,12 @@ namespace TsuriIto
             public int basePoints;    // 捕獲の得点（コンボなし）
             public int hitPoints;     // 何発も要る魚に当てたボーナス
             public int misses, missPoints;
+            public int junkPoints;   // ゴミのマイナス
         }
         readonly Dictionary<byte, Breakdown> breakdown = new Dictionary<byte, Breakdown>();
         Breakdown BD(byte id) { if (!breakdown.TryGetValue(id, out var b)) breakdown[id] = b = new Breakdown(); return b; }
         bool pileStarted;
+        float junkFlash;   // ゴミを取ったときの赤いふち
         GamePhase lastPhase = GamePhase.Lobby;
         /// <summary>タイトルで「ふたりで対戦」の準備画面を開いている</summary>
         bool versusSetup;
@@ -103,6 +105,17 @@ namespace TsuriIto
                     if (Session.Versus && e.Points > 0) scoreFloats.Add(new ScoreFloat { player = e.Player, text = $"+{e.Points}", t = 0 });
                     BD(e.Player).hitPoints += e.Points;
                     break;
+                case GameEventType.Junk:
+                {
+                    // ゴミ：赤く大きく「ゴミ… -300」、画面のふちが赤く光る
+                    popups.Add(new Popup { world = e.Pos, text = $"{(Session.Versus ? Tag(e.Player) + " " : "")}{sp.Name}… {e.Points}", color = new Color(1f, 0.25f, 0.2f), size = 1.35f });
+                    if (Session.Versus) scoreFloats.Add(new ScoreFloat { player = e.Player, text = $"{e.Points}", t = 0 });
+                    if (!tally.TryGetValue(e.Player, out var jc)) tally[e.Player] = jc = new int[FishSpecies.All.Length];
+                    jc[e.Species]++;
+                    var jb = BD(e.Player); jb.order.Add(e.Species); jb.junkPoints += e.Points;
+                    if (Session.IsLocalPlayer(e.Player)) junkFlash = 1f;
+                    break;
+                }
                 case GameEventType.Miss:
                     // 外した：赤い「ミス -20」。回数が増えて大きくひかれるほど文字も大きく
                     popups.Add(new Popup { world = e.Pos, text = $"{(Session.Versus ? Tag(e.Player) + " " : "")}ミス{(e.Points < 0 ? " " + e.Points : "!")}", color = new Color(1f, 0.25f, 0.2f),
@@ -155,6 +168,7 @@ namespace TsuriIto
             foreach (var p in popups) { p.t += Time.deltaTime; p.world += Vector3.up * Time.deltaTime * 1.2f; }
             foreach (var f in scoreFloats) f.t += Time.deltaTime;
             if (cutT >= 0) { cutT += Time.deltaTime; if (cutT > CutLen) cutT = -1f; }
+            junkFlash = Mathf.Max(0, junkFlash - Time.deltaTime * 1.6f);
             scoreFloats.RemoveAll(f => f.t > 1.1f);
             if (Session.Mode != SessionMode.Title) versusSetup = false;
             CheckLeadChange();
@@ -265,6 +279,15 @@ namespace TsuriIto
             {
                 float ba = Mathf.Clamp01(bannerTimer * 3f);
                 Outlined(new Rect(0, 140, W, 120), banner, Mathf.RoundToInt(56 * PopScale(bannerAge, 1.4f)), new Color(bannerColor.r, bannerColor.g, bannerColor.b, ba));
+            }
+            if (junkFlash > 0 && Session.Mode != SessionMode.Title)
+            {
+                GUI.color = new Color(0.9f, 0.1f, 0.05f, 0.35f * junkFlash);
+                float t = 26f;
+                GUI.DrawTexture(new Rect(0, 0, W, t), white); GUI.DrawTexture(new Rect(0, H - t, W, t), white);
+                GUI.DrawTexture(new Rect(0, 0, t, H), white); GUI.DrawTexture(new Rect(W - t, 0, t, H), white);
+                GUI.color = new Color(0.9f, 0.1f, 0.05f, 0.12f * junkFlash); GUI.DrawTexture(new Rect(0, 0, W, H), white);
+                GUI.color = Color.white;
             }
             if (Session.Mode != SessionMode.Title) DrawCutIn();
             if (toastTimer > 0) Outlined(new Rect(0, H - 110, W, 40), toast, 24, Color.white);
@@ -649,10 +672,10 @@ namespace TsuriIto
             foreach (var sp in FishSpecies.All)
             {
                 int c = counts != null ? counts[sp.Id] : 0;
-                if (c > 0) rows.Add((CardboardArt.FishTextures(sp)[0], sp.Name, $"{sp.Points} × {c}", sp.Points * c, Ink));
+                if (c > 0) rows.Add((CardboardArt.FishTextures(sp)[0], sp.Name, $"{sp.Points} × {c}", sp.Points * c, sp.IsJunk ? new Color(0.75f, 0.1f, 0.05f) : Ink));
             }
             if (rows.Count == 0) rows.Add((null, "魚なし", "", 0, Ink));
-            int combo = b.catchPoints - b.basePoints;
+            int combo = b.catchPoints - b.basePoints;   // ゴミは catchPoints に入らない
             if (combo != 0) rows.Add((null, "コンボボーナス", "", combo, new Color(0.75f, 0.35f, 0.0f)));
             if (b.hitPoints != 0) rows.Add((null, "当てボーナス", "", b.hitPoints, new Color(0.75f, 0.35f, 0.0f)));
             if (b.misses > 0) rows.Add((null, "ミス", $"{b.misses} 回", b.missPoints, new Color(0.75f, 0.1f, 0.05f)));

@@ -205,6 +205,28 @@ namespace TsuriIto
             });
         }
 
+        /// <summary>ゴミを取ってしまった：「ぽわ ぽわ ぽわ ぽわわ〜ん」（下がっていく残念なラッパ）</summary>
+        public static AudioClip Sad()
+        {
+            int[] notes = { 62, 61, 60, 59 };
+            float[] at = { 0f, 0.28f, 0.56f, 0.84f };
+            float[] len = { 0.22f, 0.22f, 0.22f, 0.9f };
+            return Make("sad", 2.0f, t =>
+            {
+                float s = 0;
+                for (int i = 0; i < notes.Length; i++)
+                {
+                    float u = t - at[i];
+                    if (u < 0) continue;
+                    // 最後の音はビブラートしながら下がる
+                    float bend = i == notes.Length - 1 ? Mathf.Pow(2f, (-0.5f * Mathf.Clamp01(u / 0.9f) + 0.25f * Mathf.Sin(2 * Mathf.PI * 6f * u) * Mathf.Clamp01(u * 3f)) / 12f) : 1f;
+                    float wah = 0.6f + 0.4f * Mathf.Clamp01(u * 8f);   // ミュートを開くような「わ」
+                    s += Brass(u, Note(notes[i] - 12) * bend, len[i]) * 0.3f * wah;
+                }
+                return s;
+            });
+        }
+
         /// <summary>イワシの群れが横切る「ザザザーッ」：帯域の動く風切り音</summary>
         public static AudioClip Rush()
         {
