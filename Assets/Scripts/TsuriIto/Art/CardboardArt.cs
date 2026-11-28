@@ -168,6 +168,11 @@ namespace TsuriIto
                     c = Color.Lerp(c, sp.Accent * 0.8f, Mathf.PerlinNoise(u * 14f + seed, v * 14f) * 0.8f);
                     if (Mathf.PerlinNoise(u * 40f, v * 40f + seed) > 0.7f) c *= 0.6f;
                     break;
+                case FishPattern.Iwashi:
+                    // 体の横に黒い点が一列（イワシの七つ星）
+                    if (u > 0.3f && u < 0.82f && Mathf.Abs(v + halfH * 0.05f) < halfH * 0.16f && Mathf.Repeat(u * 14f, 1f) < 0.38f) c = sp.Accent;
+                    if (k > 0.6f) c = Color.Lerp(c, new Color(0.35f, 0.55f, 0.75f), 0.3f);
+                    break;
                 case FishPattern.Maguro:
                     if (u > 0.2f && u < 0.36f && Mathf.Abs(v) > halfH * 0.35f && Mathf.Repeat(u * 60f, 1f) < 0.5f) c = sp.Accent;   // 小離鰭
                     if (k > 0.55f) c = Color.Lerp(c, new Color(0.25f, 0.35f, 0.65f), Mathf.PerlinNoise(u * 6f, seed) * 0.4f);

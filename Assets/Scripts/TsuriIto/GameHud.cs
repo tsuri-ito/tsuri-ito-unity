@@ -88,6 +88,8 @@ namespace TsuriIto
                 case GameEventType.MaguroAppear: ShowBanner("マグロ出現! 3発当てろ!", new Color(1f, 0.85f, 0.2f)); break;
                 case GameEventType.RoundStart: ShowBanner("スタート!", Color.white); tally.Clear(); lastLeader = -1; break;
                 case GameEventType.RoundEnd: ShowBanner("しゅうりょう!", Color.white); break;
+                case GameEventType.SardineStorm: ShowBanner("イワシの大群だ! どこを撃っても取れる!", new Color(0.7f, 0.9f, 1f)); break;
+                case GameEventType.SardineLeave: break;   // すぐマグロ出現のバナーが出るので、ここでは出さない
             }
         }
 
@@ -453,11 +455,11 @@ namespace TsuriIto
                         int n = counts != null ? counts[k] : 0;
                         var tex = CardboardArt.FishTextures(FishSpecies.All[k])[0];
                         GUI.color = n > 0 ? Color.white : new Color(1, 1, 1, 0.25f);
-                        float iw = 74, ih = iw * tex.height / tex.width;
+                        float iw = 62, ih = iw * tex.height / tex.width;
                         GUI.DrawTexture(new Rect(fx, row.y + (40 - ih) * 0.5f, iw, ih), tex);
                         GUI.color = Color.white;
-                        GUI.Label(new Rect(fx + iw + 2, row.y + 6, 40, 30), n > 0 ? $"x{n}" : "", label);
-                        fx += 118;
+                        GUI.Label(new Rect(fx + iw + 2, row.y + 6, 40, 30), n > 0 ? $"x{n}" : "", small);
+                        fx += 100;
                     }
                     GUILayout.Space(8);
                 }
@@ -474,7 +476,7 @@ namespace TsuriIto
             // 魚の点数表（左下）
             if (s.Phase != GamePhase.Result)
             {
-                var legend = Panel(new Rect(16, H - 196, 330, 180));
+                var legend = Panel(new Rect(16, H - 16 - (32 + FishSpecies.All.Length * 30), 330, 32 + FishSpecies.All.Length * 30));
                 for (int k = 0; k < FishSpecies.All.Length; k++)
                 {
                     var f = FishSpecies.All[k];

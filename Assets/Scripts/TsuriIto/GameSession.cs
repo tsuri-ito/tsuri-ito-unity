@@ -408,6 +408,8 @@ namespace TsuriIto
                     break;
                 }
                 case GameEventType.MaguroAppear: Audio.Play(Audio.Warning, 1f); Stage.CamFx.Shake(0.3f); break;
+                case GameEventType.SardineStorm: Audio.Play(Audio.Warning, 0.8f, 1.4f); Stage.CamFx.Shake(0.5f); break;
+                case GameEventType.SardineLeave: Audio.Play(Audio.Whistle, 0.6f, 1.3f); break;
                 case GameEventType.RoundStart: Audio.Play(Audio.Whistle, 0.9f); break;
                 case GameEventType.RoundEnd: Audio.Play(Audio.Gong, 1f); Stage.CamFx.Shake(0.4f); break;
             }

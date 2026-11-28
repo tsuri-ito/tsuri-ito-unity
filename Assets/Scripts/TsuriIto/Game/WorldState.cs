@@ -5,7 +5,10 @@ using UnityEngine;
 namespace TsuriIto
 {
     public enum GamePhase : byte { Lobby, Countdown, Playing, Result }
-    public enum GameEventType : byte { Hit, Catch, MaguroAppear, RoundStart, RoundEnd }
+    public enum GameEventType : byte { Hit, Catch, MaguroAppear, RoundStart, RoundEnd, SardineStorm, SardineLeave }
+
+    /// <summary>ラウンドの流れ（Balance.CalmUntil など）</summary>
+    public enum RoundStage : byte { Calm, Normal, Storm, Finale }
 
     public class FishData
     {

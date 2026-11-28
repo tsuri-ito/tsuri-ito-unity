@@ -3,7 +3,7 @@ using UnityEngine;
 namespace TsuriIto
 {
     /// <summary>魚の絵柄（手続き生成するときの模様）</summary>
-    public enum FishPattern { Tai, Shimaaji, Buri, Okoze, Maguro }
+    public enum FishPattern { Tai, Shimaaji, Buri, Okoze, Maguro, Iwashi }
 
     /// <summary>
     /// 魚 1 種類ぶんの設定。ゲームバランスはここ（All）の数値を変えれば調整できる。docs/game-design.md 2章
@@ -42,18 +42,26 @@ namespace TsuriIto
             new FishSpecies { Id = 4, Key = "maguro", Name = "マグロ", Hp = 3, Points = 1000, Speed = 6.8f, Length = 7.0f, Aspect = 0.32f,
                 SpawnWeight = 5, DepthRange = new Vector2(0f, 4f), Wiggle = 0.3f, Pattern = FishPattern.Maguro,
                 Top = new Color(0.10f, 0.15f, 0.32f), Belly = new Color(0.82f, 0.85f, 0.90f), Accent = new Color(1f, 0.85f, 0.15f) },
+            // イワシ：ふだんは出ない（SpawnWeight 0）。ラウンドの「イワシの大群」のときだけ、群れで大量に出る。得点はふつうの魚の 1/5
+            new FishSpecies { Id = 5, Key = "iwashi", Name = "イワシ", Hp = 1, Points = 20, Speed = 8f, Length = 1.4f, Aspect = 0.24f,
+                SpawnWeight = 0, DepthRange = new Vector2(-4.2f, 5f), Wiggle = 0.25f, Pattern = FishPattern.Iwashi, SchoolSize = 10,
+                Top = new Color(0.22f, 0.38f, 0.58f), Belly = new Color(0.90f, 0.93f, 0.96f), Accent = new Color(0.10f, 0.14f, 0.22f) },
         };
 
         public static FishSpecies Get(int id) => All[Mathf.Clamp(id, 0, All.Length - 1)];
 
-        public static FishSpecies PickRandom(System.Random rng)
+        /// <summary>ふだんの魚から 1 種類えらぶ。allowMaguro = false ならマグロは出さない</summary>
+        public static FishSpecies PickRandom(System.Random rng, bool allowMaguro = true)
         {
+            bool Ok(FishSpecies s) => s.SpawnWeight > 0 && (allowMaguro || s.Pattern != FishPattern.Maguro);
             float total = 0;
-            foreach (var s in All) total += s.SpawnWeight;
+            foreach (var s in All) if (Ok(s)) total += s.SpawnWeight;
             float r = (float)rng.NextDouble() * total;
-            foreach (var s in All) { r -= s.SpawnWeight; if (r <= 0) return s; }
+            foreach (var s in All) { if (!Ok(s)) continue; r -= s.SpawnWeight; if (r <= 0) return s; }
             return All[0];
         }
+
+        public static FishSpecies Iwashi => All[5];
     }
 
     /// <summary>ゲーム全体の調整値</summary>
@@ -70,5 +78,18 @@ namespace TsuriIto
         public const float ComboWindow = 3f;
         public static readonly float[] ComboMultiplier = { 1f, 1.2f, 1.5f, 2f };
         public const float SwimZMin = 9f, SwimZMax = 22f;
+
+        // ---- ラウンドの流れ（ラウンドの長さに対する割合。30 秒なら 0〜8 秒 / 8〜18 秒 / 18〜23 秒 / 23〜30 秒）
+        /// <summary>おだやか：魚が少ない</summary>
+        public const float CalmUntil = 8f / 30f;
+        /// <summary>イワシの大群が来る</summary>
+        public const float StormFrom = 18f / 30f;
+        /// <summary>イワシが去り、マグロが出る（ここまでマグロは出ない）</summary>
+        public const float FinaleFrom = 23f / 30f;
+        public const int CalmMaxFish = 5;
+        public const float CalmSpawnSlowdown = 2.2f;
+        /// <summary>イワシの大群のときの、画面にいるイワシの上限</summary>
+        public const int StormMaxFish = 180;
+        public const float StormSpawnInterval = 0.06f;
     }
 }

@@ -15,6 +15,7 @@ namespace TsuriIto
     ///   -nogun                : ドングルを開かない（エディタがドングルを使っている間に試す用）
     ///   -dual                 : ひとりで遊ぶを二丁拳銃で始める（左手でも撃つ）
     ///   -versus               : 通信なしのふたり対戦で始める（ボットが 1P と 2P の両方で撃つ）。開始前に準備画面も撮る
+    ///   -fullround            : 30 秒のラウンドを最後まで遊び、各段階（おだやか・ふつう・イワシの大群・マグロ）と結果を撮る
     ///   -replay               : ラウンドのあと、タイトルに戻って（撮る）もう一度始める（撮る）。前のゲームの表示が残らないかの確認
     ///   -fakeserver           : 外部サーバーの代わりに仮サーバーを使う（名前を受け取る・結果を送るの確認用）
     /// </summary>
@@ -110,6 +111,15 @@ namespace TsuriIto
                 }
             }
 
+            bool full = Environment.GetCommandLineArgs().Contains("-fullround");
+            if (full)
+            {
+                // ゲーム開始はおよそ 5.5 秒（カウントダウン 3 秒）。0-8 おだやか / 8-18 ふつう / 18-23 イワシ / 23-30 マグロ
+                var shots = new (float at, string name)[] { (10f, "calm"), (18f, "normal"), (24.5f, "storm1"), (27f, "storm2"), (30f, "finale1"), (33f, "finale2"), (39f, "result") };
+                foreach (var (at, name) in shots) if (At(at)) { Capture(name); Debug.Log($"AutoTest {name}: fish={s?.Fish.Count} stage={session.Sim?.Stage} time={s?.TimeLeft:0.0}"); }
+                if (t > 40f) Application.Quit();
+                return;
+            }
             for (int k = 1; k <= 6; k++) if (At(4f + k * 2.5f)) Capture("play" + k);
             if (t > (versus ? 25f : Environment.GetCommandLineArgs().Contains("-replay") ? 22.5f : 21f)) Application.Quit();
         }

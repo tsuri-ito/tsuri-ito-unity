@@ -183,6 +183,7 @@ arduino-cli compile --upload -p <port> --fqbn esp32:esp32:XIAO_ESP32C3 --librari
 | `-autohost` / `-autojoin` | 自動テストでルームを作る / 入る |
 | `-autoreconnect` | 自動テストで切断・再接続も試す |
 | `-dual` | 二丁拳銃で始める |
+| `-fullround` | 30 秒のラウンドを最後まで遊び、各段階と結果を撮る |
 | `-replay` | ラウンドのあとタイトルに戻り、もう一度始める（前のゲームの表示が残らないかの確認） |
 | `-versus` | 通信なしのふたり対戦で始める（ボットが 1P と 2P で撃つ） |
 | `-shortround` | 1 ラウンドを 10 秒にする |
