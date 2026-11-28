@@ -392,11 +392,15 @@ namespace TsuriIto
 
         void OnGUI()
         {
-            if (StaffMenu || DevTools.IsOpen) return;
-            if (Current == Step.Game || Current == Step.Staff) return;   // ゲーム中は GameHud だけ
+            if (DevTools.IsOpen) return;
             Styles();
             GUI.depth = -5;
             GUI.matrix = Matrix4x4.Scale(new Vector3(Scale, Scale, 1));
+            // ゲーム中以外は右上に、サーバーにつないでいるか・クライアント完結かを出す
+            bool playing = Session.Mode != SessionMode.Title && Session.State != null && Session.State.Phase != GamePhase.Result;
+            if (!playing) DrawModeBadge();
+            if (StaffMenu) return;
+            if (Current == Step.Game || Current == Step.Staff) return;   // ゲーム中は GameHud だけ
             var hud = Session.Hud;
             switch (Current)
             {
@@ -458,14 +462,35 @@ namespace TsuriIto
         void DrawStationStatus(GameHud hud)
         {
             if (Session.Station == null) return;
-            string s = StationMode ? (St.Connected ? $"展示サーバー: 接続中（{St.StationName}）" : "展示サーバー: 接続待ち…")
-                     : !string.IsNullOrEmpty(St.SettingsNote) ? "展示サーバー: " + St.SettingsNote : "サーバーなし（この端末だけで遊べます）";
-            GUI.Label(new Rect(16, 8, W * 0.7f, 24), s, new GUIStyle(small) { fontSize = 15, normal = { textColor = new Color(1, 1, 1, 0.75f) } });
             if (StationMode && St.Players.Count > 0)
             {
                 string names = string.Join("、", St.Players.Take(4).Select(p => p.displayName + " さん")) + (St.Players.Count > 4 ? " ほか" : "");
                 hud.Outlined(new Rect(0, 262, W, 34), "受付中: " + names, 24, new Color(1f, 0.95f, 0.8f));
             }
+        }
+
+        /// <summary>右上のバッジ：サーバー接続中 / 接続待ち / クライアント完結モード（設定に問題があればその理由も）</summary>
+        void DrawModeBadge()
+        {
+            string title, sub;
+            Color c;
+            if (StationMode && St.Connected) { title = "サーバー接続中"; sub = St.StationName; c = new Color(0.2f, 0.62f, 0.3f); }
+            else if (StationMode) { title = "サーバー接続待ち…"; sub = "つながるまでは記録されません"; c = new Color(0.85f, 0.55f, 0.1f); }
+            else if (Session.Station != null && !string.IsNullOrEmpty(Session.Station.SettingsNote)) { title = "クライアント完結モード"; sub = "station.json に問題: " + Session.Station.SettingsNote; c = new Color(0.75f, 0.25f, 0.2f); }
+            else { title = "クライアント完結モード"; sub = "サーバーなし（この端末に記録）"; c = new Color(0.3f, 0.42f, 0.6f); }
+            var st = new GUIStyle(label) { fontSize = 18, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleRight, normal = { textColor = Color.white }, wordWrap = false };
+            var st2 = new GUIStyle(st) { fontSize = 13, fontStyle = FontStyle.Normal, normal = { textColor = new Color(1, 1, 1, 0.9f) } };
+            float w = Mathf.Max(st.CalcSize(new GUIContent(title)).x, st2.CalcSize(new GUIContent(sub)).x) + 44;
+            w = Mathf.Min(w, W * 0.5f);
+            var r = new Rect(W - w - 14, 30, w, 50);
+            GUI.color = new Color(0, 0, 0, 0.25f); GUI.DrawTexture(new Rect(r.x + 3, r.y + 3, r.width, r.height), white);
+            GUI.color = c; GUI.DrawTexture(r, white);
+            // 状態のランプ（接続中は点滅）
+            float blink = StationMode && St.Connected ? 0.6f + 0.4f * Mathf.Sin(Time.time * 4f) : 1f;
+            GUI.color = new Color(1, 1, 1, blink); GUI.DrawTexture(new Rect(r.x + 12, r.y + 19, 12, 12), dot);
+            GUI.color = Color.white;
+            GUI.Label(new Rect(r.x + 30, r.y + 4, r.width - 42, 24), title, st);
+            GUI.Label(new Rect(r.x + 30, r.y + 26, r.width - 42, 20), sub, st2);
         }
 
         void DrawServer(GameHud hud)
