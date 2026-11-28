@@ -47,7 +47,15 @@ namespace TsuriIto
         public void SetPoseCalibration(GunPoseCalibration c)
         {
             PoseCalib = c;
-            if (c != null) { c.Save(SlotKey); Recenter(); } else GunPoseCalibration.Delete(SlotKey);
+            if (c != null) { SetAxisFix(null); c.Save(SlotKey); Recenter(); } else GunPoseCalibration.Delete(SlotKey);
+        }
+
+        /// <summary>軸の修正モードの結果（null なら使わない）。あれば的のキャリブレーション・手動の軸設定より優先する</summary>
+        public GunAxisFix AxisFix { get; private set; }
+        public void SetAxisFix(GunAxisFix f)
+        {
+            AxisFix = f;
+            if (f != null) { f.Save(SlotKey); Recenter(); } else GunAxisFix.Delete(SlotKey);
         }
 
         /// <summary>トリガーを押したとき（デベロッパーツールのキャリブレーションで使う）</summary>
@@ -58,6 +66,17 @@ namespace TsuriIto
         /// 正面リセット・反転も反映済み。照準はこの銃口の向きから決まる。銃が無ければ null
         /// </summary>
         public Quaternion? GunPose
+        {
+            get
+            {
+                if (!UsingGun) return null;
+                if (AxisFix != null) return AxisFix.Apply(Receiver.GetGun(GunId).RawQuat);
+                return PoseWithoutAxisFix;
+            }
+        }
+
+        /// <summary>軸の修正を使わないときの姿勢（的のキャリブレーション、または手動の軸設定）。軸の修正モードで「いままでの読み方」を調べるのに使う</summary>
+        public Quaternion? PoseWithoutAxisFix
         {
             get
             {
@@ -99,6 +118,7 @@ namespace TsuriIto
             if (Receiver == null) Receiver = gameObject.AddComponent<GunReceiver>();
             LoadCalibration();
             PoseCalib = GunPoseCalibration.Load(SlotKey);
+            AxisFix = GunAxisFix.Load(SlotKey);
             Receiver.ButtonEvent += OnButton;
             BoundMac = PlayerPrefs.GetString(BindPref, "");
             Receiver.GunDisconnected += id => { if (id == GunId) GunId = -1; };
@@ -109,6 +129,7 @@ namespace TsuriIto
         {
             Slot = 1; Partner = first; first.Partner = this;
             PoseCalib = GunPoseCalibration.Load(SlotKey);
+            AxisFix = GunAxisFix.Load(SlotKey);
             BoundMac = PlayerPrefs.GetString(BindPref, "");
             GunId = -1;
         }
@@ -254,7 +275,8 @@ namespace TsuriIto
         {
             if (UsingGun)
             {
-                if (PoseCalib != null) PoseCalib.Recenter(Receiver.GetGun(GunId).RawQuat);
+                if (AxisFix != null) AxisFix.Recenter(Receiver.GetGun(GunId).RawQuat);
+                else if (PoseCalib != null) PoseCalib.Recenter(Receiver.GetGun(GunId).RawQuat);
                 else centerYaw = BarrelYawPitch().yaw;
             }
             centered = true;

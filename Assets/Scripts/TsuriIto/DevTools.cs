@@ -27,6 +27,24 @@ namespace TsuriIto
         bool showDetail;
         CalibrationWizard wizard;
 
+        // ---- 軸の修正モード（上下・左右・ひねりが入れ替わっている / 逆のとき）
+        static readonly string[] FixSteps =
+        {
+            "銃を画面の正面に向けて、まっすぐ持って止める",
+            "銃口だけを上へ 45° くらい上げて止める（ひねらない・左右に振らない）",
+            "正面に戻してから、銃口を右へ 45° くらい向けて止める（高さはそのまま）",
+            "正面に戻してから、右へ 45° くらいひねって止める（時計回り。銃口は正面のまま）",
+        };
+        int fixStep = -1;   // -1 = 修正モードではない
+        AimInput fixTarget;
+        readonly Quaternion[] fixRaw = new Quaternion[4], fixShown = new Quaternion[4];
+        const int FixBuffer = 15;
+        readonly Quaternion[] fixHist = new Quaternion[FixBuffer];
+        int fixHistCount, fixHistHead;
+        string fixMessage, fixWarning;
+        float fixWarningTimer;
+        bool fixSubscribed;
+
         // カメラから見たモデルの位置（パネルの右側、手前）
         static readonly Vector3 StagePos = new Vector3(0.62f, -0.1f, 2.1f);
 
@@ -34,6 +52,91 @@ namespace TsuriIto
         {
             IsOpen = !IsOpen;
             if (!IsOpen && CalibrationWizard.Active) FindAnyObjectByType<CalibrationWizard>()?.Cancel();
+            if (!IsOpen) FindAnyObjectByType<DevTools>()?.CancelAxisFix();
+        }
+
+        // ---------------------------------------------------------------- 軸の修正モード
+        public void BeginAxisFix()
+        {
+            fixTarget = Session.DevAim;
+            fixStep = 0; fixHistCount = 0; fixMessage = null; fixWarning = null;
+        }
+
+        public void CancelAxisFix() { fixStep = -1; }
+
+        void UpdateAxisFix(Keyboard kb)
+        {
+            fixWarningTimer -= Time.deltaTime;
+            if (fixStep < 0) return;
+            if (!fixTarget.UsingGun) { CancelAxisFix(); fixMessage = "<color=#f97>銃がつながっていません</color>"; return; }
+            fixHist[fixHistHead] = fixTarget.Receiver.GetGun(fixTarget.GunId).RawQuat;
+            fixHistHead = (fixHistHead + 1) % FixBuffer;
+            fixHistCount = Mathf.Min(fixHistCount + 1, FixBuffer);
+            if (kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)) FixCapture();
+            if (kb != null && kb.escapeKey.wasPressedThisFrame) CancelAxisFix();
+        }
+
+        Quaternion FixLatest => fixHist[(fixHistHead + FixBuffer - 1) % FixBuffer];
+
+        /// <summary>この 15 サンプルでどれだけ動いたか（度）</summary>
+        float FixMotion()
+        {
+            float max = 0;
+            for (int i = 0; i < fixHistCount; i++) max = Mathf.Max(max, Quaternion.Angle(fixHist[i], FixLatest));
+            return max;
+        }
+
+        void FixCapture()
+        {
+            if (fixStep < 0 || fixHistCount < FixBuffer) return;
+            if (FixMotion() > 2.5f) { fixWarning = "動いています。止めてから記録してください"; fixWarningTimer = 2.5f; return; }
+            fixRaw[fixStep] = FixLatest;
+            fixShown[fixStep] = fixTarget.PoseWithoutAxisFix ?? Quaternion.identity;
+            fixWarning = null;
+            fixTarget.LedBlink(1);
+            if (++fixStep < FixSteps.Length) return;
+
+            CancelAxisFix();
+            var (fix, err, report) = GunAxisFix.Solve(fixRaw, fixShown);
+            string r = report != null ? "\n<size=15>" + report + "</size>" : "";
+            if (fix == null) { fixMessage = "<color=#f97>失敗: " + err + "</color>" + r; return; }
+            fixTarget.SetAxisFix(fix);   // 保存して、今の向きを正面にする
+            fixTarget.LedBlink(3);
+            fixMessage = $"<color=#7f7>軸を直しました（一致度 {fix.Quality:0.00}）。保存しました。</color>" + r +
+                         "\n銃を動かして、上下・左右・ひねりの数字とモデルが合っているか確かめてください";
+            Session.Hud.Toast("軸を直しました!");
+        }
+
+        void DrawAxisFix(AimInput aim, bool connected)
+        {
+            GUILayout.Space(10);
+            if (fixStep >= 0)
+            {
+                GUILayout.Label($"<color=#fd5><b>軸の修正 {fixStep + 1} / {FixSteps.Length}</b></color>", head);
+                GUILayout.Label("<b>" + FixSteps[fixStep] + "</b>", text);
+                if (fixStep > 0 && fixHistCount > 0)
+                    GUILayout.Label($"正面からの回転 {Quaternion.Angle(fixRaw[0], FixLatest):0}°", big);
+                bool moving = FixMotion() > 2.5f;
+                GUILayout.Label(moving ? "<color=#f97>● 動いています</color>" : "<color=#7f7>● 止まっています</color>", text);
+                if (fixWarningTimer > 0 && fixWarning != null) GUILayout.Label(fixWarning, warn);
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("記録（引き金 / Enter）", btn)) FixCapture();
+                if (GUILayout.Button("やめる (Esc)", btn, GUILayout.Width(150))) CancelAxisFix();
+                GUILayout.EndHorizontal();
+                return;
+            }
+            GUILayout.Label("上下・左右・ひねりが<b>入れ替わる・逆になる</b>ときは↓（4 つの動きを記録して軸を付け替える）", text);
+            GUI.enabled = connected;
+            if (GUILayout.Button("軸の修正モード", btn)) BeginAxisFix();
+            GUI.enabled = true;
+            if (aim.AxisFix != null)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label($"<color=#7f7>軸の修正を使用中</color>（一致度 {aim.AxisFix.Quality:0.00}）", text);
+                if (GUILayout.Button("消す", btn, GUILayout.Width(90))) { aim.SetAxisFix(null); aim.Recenter(); fixMessage = null; }
+                GUILayout.EndHorizontal();
+            }
+            if (fixMessage != null) GUILayout.Label(fixMessage, text);
         }
 
         void Update()
@@ -42,6 +145,13 @@ namespace TsuriIto
             if (kb != null && kb.f1Key.wasPressedThisFrame) Toggle();
             if (stage == null) Build();
             if (wizard == null) { wizard = gameObject.AddComponent<CalibrationWizard>(); wizard.Session = Session; }
+            if (!fixSubscribed && Session != null && Session.Aim != null && Session.Aim2 != null)
+            {
+                Session.Aim.TriggerPressed += () => { if (fixStep >= 0 && fixTarget == Session.Aim) FixCapture(); };
+                Session.Aim2.TriggerPressed += () => { if (fixStep >= 0 && fixTarget == Session.Aim2) FixCapture(); };
+                fixSubscribed = true;
+            }
+            UpdateAxisFix(kb);
             stage.gameObject.SetActive(IsOpen);
             if (!IsOpen) return;
 
@@ -239,8 +349,11 @@ namespace TsuriIto
             if (GUILayout.Button("キャリブレーション（的を 3 つ狙うだけ）", bigBtn)) wizard.Begin();
             GUI.enabled = true;
             if (wizard.ResultMessage != null) GUILayout.Label(wizard.ResultMessage, text);
+            else if (aim.AxisFix != null) GUILayout.Label("<color=#7f7>軸の修正モードの結果を使用中</color>（キャリブレーションすると、そちらに切り替わります）", text);
             else if (aim.PoseCalib != null) GUILayout.Label($"<color=#7f7>キャリブレーション済み</color>（一致度 {aim.PoseCalib.Quality:0.00}）", text);
             else GUILayout.Label("まだキャリブレーションしていません（従来の軸設定を使用中）", small);
+
+            DrawAxisFix(aim, connected);
 
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("正面リセット (R)", btn)) aim.Recenter();
@@ -294,6 +407,7 @@ namespace TsuriIto
                 GUILayout.Label($"クォータニオン w {q.w:+0.00;-0.00} x {q.x:+0.00;-0.00} y {q.y:+0.00;-0.00} z {q.z:+0.00;-0.00}", small);
                 GUILayout.Label($"加速度 {g.RawAccel}", small);
             }
+            if (aim.AxisFix != null) GUILayout.Label("軸の修正モードを使用中は、キャリブレーションも下の手動の軸設定も使われません", warn);
             if (aim.PoseCalib != null)
             {
                 GUILayout.Label("キャリブレーション中は、下の手動の軸設定は使われません", warn);
