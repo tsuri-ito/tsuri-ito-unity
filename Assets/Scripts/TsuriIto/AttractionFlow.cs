@@ -72,12 +72,53 @@ namespace TsuriIto
                     GoTitle();
                 };
             }
+            bool offlineArg = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-offline") >= 0;
+            ClientOnly = offlineArg || PlayerPrefs.GetInt(PrefClientOnly, 0) == 1;
+            ScoreServer.Current = !ClientOnly && CanUseServer ? (IScoreServer)new StationScoreServer(St) : new OfflineScoreServer();
             GoTitle();
         }
 
         // ---------------------------------------------------------------- 展示の API（station.json があるとき）
         /// <summary>展示の API につなぐ設定がある（参加者・開始・結果はサーバーが決める）</summary>
-        bool StationMode => Session.Station != null && Session.Station.Configured;
+        bool StationMode => Session.Station != null && Session.Station.Configured && !ClientOnly;
+
+        // ---- サーバーを使う / クライアント完結 の切り替え（タイトルと「じゅんび中」で。次の起動でも覚えておく）
+        const string PrefClientOnly = "flow.clientOnly";
+        /// <summary>サーバーの設定があっても使わない（クライアント完結）。起動引数 -offline でも</summary>
+        public static bool ClientOnly { get; private set; }
+        bool CanUseServer => Session.Station != null && Session.Station.Configured;
+
+        void SetClientOnly(bool v, bool remember = true)
+        {
+            ClientOnly = v;
+            if (remember) { PlayerPrefs.SetInt(PrefClientOnly, v ? 1 : 0); PlayerPrefs.Save(); }
+            ScoreServer.Current = !v && CanUseServer ? (IScoreServer)new StationScoreServer(St) : new OfflineScoreServer();
+            if (Current == Step.Title) { FetchRanking(); rankingAfterHello = !StationMode || St.Connected; }
+            if (Current == Step.Server)
+            {
+                // じゅんび中に切り替えた：参加者を選び直す
+                participants[0] = participants[1] = null;
+                if (!StationMode) serverReplied = true;   // クライアント完結はすぐ進める
+            }
+            Session.Hud.Toast(v ? "クライアント完結モードにしました（この端末だけで遊びます）" : "サーバーを使うモードにしました");
+        }
+
+        void ToggleClientOnly()
+        {
+            if (!CanUseServer && ClientOnly == false) { Session.Hud.Toast("station.json が無いので、サーバーは使えません"); return; }
+            SetClientOnly(!ClientOnly);
+        }
+
+        // 画面のボタン（クリックで「スタート」にならないよう、上にマウスがあるときは無視する）
+        Rect toggleRect, backRect;
+        bool MouseOverButtons()
+        {
+            var m = Mouse.current;
+            if (m == null) return false;
+            var mp = m.position.ReadValue();
+            var p = new Vector2(mp.x, Screen.height - mp.y) / Scale;
+            return toggleRect.Contains(p) || backRect.Contains(p);
+        }
         StationClient St => Session.Station;
         /// <summary>この回の参加者を、サーバーの一覧から取り直す（先頭から 2 人まで。銃は 2 丁）</summary>
         void TakeStationPlayers()
@@ -90,7 +131,7 @@ namespace TsuriIto
         bool rankingAfterHello;
 
         // ---------------------------------------------------------------- 進み方
-        void Go(Step s) { Current = s; stepTime = 0; hovered = -1; if (s != Step.Mode) debugChoice = -1; if (s == Step.Explain) explainReady = false; }
+        void Go(Step s) { backRect = Rect.zero; Current = s; stepTime = 0; hovered = -1; if (s != Step.Mode) debugChoice = -1; if (s == Step.Explain) explainReady = false; }
 
         void GoTitle()
         {
@@ -140,6 +181,8 @@ namespace TsuriIto
 
             var aim1 = Session.Aim;
             bool p1Pressed = presses.Contains(aim1.GunId) && aim1.UsingGun;
+            if ((Current == Step.Title || Current == Step.Server) && kb != null && kb.mKey.wasPressedThisFrame) ToggleClientOnly();
+            if (Current == Step.Server && kb != null && (kb.backspaceKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame)) { GoTitle(); return; }
             switch (Current)
             {
                 case Step.Title:
@@ -153,7 +196,7 @@ namespace TsuriIto
                         if (aim1.GunId != g) aim1.PickByClick(g);
                         StartServer();
                     }
-                    else if (keyNext || MouseClicked()) StartServer();
+                    else if (keyNext || (MouseClicked() && !MouseOverButtons())) StartServer();
                     break;
 
                 case Step.Server:
@@ -374,7 +417,7 @@ namespace TsuriIto
         float Scale => Screen.height / 720f;
         float W => Screen.width / Scale;
         const float H = 720f;
-        GUIStyle panel, label, small;
+        GUIStyle panel, label, small, btn;
         Texture2D boardTex, white, ring, dot;
 
         void Styles()
@@ -386,6 +429,12 @@ namespace TsuriIto
             var ink = new Color(0.22f, 0.14f, 0.08f);
             label = new GUIStyle { fontSize = 26, normal = { textColor = ink }, wordWrap = true, richText = true };
             small = new GUIStyle(label) { fontSize = 20 };
+            Texture2D T(Color c) { var t = new Texture2D(1, 1); t.SetPixel(0, 0, c); t.Apply(); return t; }
+            // 段ボール色のボタン（GameHud のボタンと同じ色）
+            btn = new GUIStyle { fontSize = 16, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(10, 10, 6, 6),
+                normal = { background = T(new Color(0.55f, 0.40f, 0.25f, 0.95f)), textColor = Color.white },
+                hover = { background = T(new Color(0.85f, 0.45f, 0.2f)), textColor = Color.white },
+                active = { background = T(new Color(0.65f, 0.30f, 0.1f)), textColor = Color.white } };
             ring = CardboardArt.Circle(new Color(1, 1, 1, 0.12f), new Color(1f, 0.3f, 0.2f), 0.14f);
             dot = CardboardArt.Circle(new Color(1f, 0.3f, 0.2f), Color.white, 0.3f);
         }
@@ -476,6 +525,7 @@ namespace TsuriIto
             Color c;
             if (StationMode && St.Connected) { title = "サーバー接続中"; sub = St.StationName; c = new Color(0.2f, 0.62f, 0.3f); }
             else if (StationMode) { title = "サーバー接続待ち…"; sub = "つながるまでは記録されません"; c = new Color(0.85f, 0.55f, 0.1f); }
+            else if (ClientOnly && CanUseServer) { title = "クライアント完結モード"; sub = "サーバーの設定はあるけど使っていません"; c = new Color(0.3f, 0.42f, 0.6f); }
             else if (Session.Station != null && !string.IsNullOrEmpty(Session.Station.SettingsNote)) { title = "クライアント完結モード"; sub = "station.json に問題: " + Session.Station.SettingsNote; c = new Color(0.75f, 0.25f, 0.2f); }
             else { title = "クライアント完結モード"; sub = "サーバーなし（この端末に記録）"; c = new Color(0.3f, 0.42f, 0.6f); }
             var st = new GUIStyle(label) { fontSize = 18, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleRight, normal = { textColor = Color.white }, wordWrap = false };
@@ -491,10 +541,27 @@ namespace TsuriIto
             GUI.color = Color.white;
             GUI.Label(new Rect(r.x + 30, r.y + 4, r.width - 42, 24), title, st);
             GUI.Label(new Rect(r.x + 30, r.y + 26, r.width - 42, 20), sub, st2);
+
+            // タイトルと「じゅんび中」だけ、切り替えボタン
+            toggleRect = Rect.zero;
+            if ((Current == Step.Title || Current == Step.Server) && !StaffMenu)
+            {
+                string label2 = ClientOnly || !CanUseServer ? "サーバーを使う (M)" : "クライアント完結にする (M)";
+                var bs = btn;
+                float bw = Mathf.Max(200, bs.CalcSize(new GUIContent(label2)).x + 24);
+                toggleRect = new Rect(W - bw - 14, r.yMax + 8, bw, 32);
+                GUI.enabled = CanUseServer || ClientOnly;
+                if (GUI.Button(toggleRect, CanUseServer || ClientOnly ? label2 : "station.json がありません", bs)) ToggleClientOnly();
+                GUI.enabled = true;
+            }
         }
 
         void DrawServer(GameHud hud)
         {
+            // ひとつ前（タイトル）に戻るボタン
+            backRect = new Rect(30, H - 90, 180, 52);
+            if (GUI.Button(backRect, "← もどる", new GUIStyle(btn) { fontSize = 24 })) { GoTitle(); return; }
+            GUI.Label(new Rect(30, H - 36, 260, 24), "（Backspace / Esc でも戻れます）", new GUIStyle(small) { fontSize = 14, normal = { textColor = new Color(1, 1, 1, 0.8f) } });
             if (StationMode)
             {
                 hud.Outlined(new Rect(0, 200, W, 80), "じゅんび中" + new string('・', 1 + (int)(Time.time * 3f) % 3), 56, Color.white);
