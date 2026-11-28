@@ -55,7 +55,7 @@ namespace TsuriIto
             if (!aim.UsingGun) { Active = false; ResultMessage = "<color=#f97>銃がつながっていません</color>"; return; }
 
             var g = aim.Receiver.GetGun(aim.GunId);
-            qBuf[bufHead] = g.RawQuat;
+            qBuf[bufHead] = aim.CompensatedRaw;   // 回り続けの補正をかけた値で記録する
             aBuf[bufHead] = g.RawAccel;
             bufHead = (bufHead + 1) % Buffer;
             bufCount = Mathf.Min(bufCount + 1, Buffer);

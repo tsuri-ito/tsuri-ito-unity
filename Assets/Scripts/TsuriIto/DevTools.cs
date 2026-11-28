@@ -45,6 +45,20 @@ namespace TsuriIto
         float fixWarningTimer;
         bool fixSubscribed;
 
+        // ---- 初期値（0,0,0）と回り続けの補正
+        const int ZHist = 90;                 // 動きの速さを見るための、ここ 1.5 秒くらいの姿勢
+        readonly Quaternion[] zq = new Quaternion[ZHist];
+        readonly float[] zt = new float[ZHist];
+        int zCount, zHead;
+        AimInput zAim;
+        const float DriftSeconds = 5f;
+        bool driftMeasuring;
+        float driftStart;
+        readonly Quaternion[] dq = new Quaternion[2000];
+        readonly float[] dt = new float[2000];
+        int dCount;
+        string zeroMessage;
+
         // カメラから見たモデルの位置（パネルの右側、手前）
         static readonly Vector3 StagePos = new Vector3(0.62f, -0.1f, 2.1f);
 
@@ -69,7 +83,7 @@ namespace TsuriIto
             fixWarningTimer -= Time.deltaTime;
             if (fixStep < 0) return;
             if (!fixTarget.UsingGun) { CancelAxisFix(); fixMessage = "<color=#f97>銃がつながっていません</color>"; return; }
-            fixHist[fixHistHead] = fixTarget.Receiver.GetGun(fixTarget.GunId).RawQuat;
+            fixHist[fixHistHead] = fixTarget.CompensatedRaw;
             fixHistHead = (fixHistHead + 1) % FixBuffer;
             fixHistCount = Mathf.Min(fixHistCount + 1, FixBuffer);
             if (kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)) FixCapture();
@@ -105,6 +119,86 @@ namespace TsuriIto
             fixMessage = $"<color=#7f7>軸を直しました（一致度 {fix.Quality:0.00}）。保存しました。</color>" + r +
                          "\n銃を動かして、上下・左右・ひねりの数字とモデルが合っているか確かめてください";
             Session.Hud.Toast("軸を直しました!");
+        }
+
+        // ---------------------------------------------------------------- 初期値（0,0,0）と回り続けの補正
+        void UpdateZero()
+        {
+            var aim = Session != null ? Session.DevAim : null;
+            if (aim != zAim) { zAim = aim; zCount = 0; driftMeasuring = false; }
+            if (aim == null || !aim.UsingGun || !aim.Receiver.IsConnected(aim.GunId)) { zCount = 0; driftMeasuring = false; return; }
+            float now = Time.realtimeSinceStartup;
+            zq[zHead] = aim.CompensatedRaw; zt[zHead] = now;
+            zHead = (zHead + 1) % ZHist; zCount = Mathf.Min(zCount + 1, ZHist);
+
+            if (!driftMeasuring) return;
+            // 補正をかける前の生の値で測る（測り直したときに、前の補正と混ざらないように）
+            if (dCount < dq.Length) { dq[dCount] = aim.Receiver.GetGun(aim.GunId).RawQuat; dt[dCount] = now; dCount++; }
+            if (now - driftStart < DriftSeconds) return;
+            driftMeasuring = false;
+            var (rate, err) = GunZero.MeasureDrift(dq, dt, dCount);
+            if (err != null) { zeroMessage = "<color=#f97>" + err + "</color>"; return; }
+            aim.SetDrift(rate, true);
+            zeroMessage = $"<color=#7f7>回り続けの補正を保存しました（{rate.magnitude:0.000}°/秒）</color>" +
+                          (aim.Zero.HasPose ? "" : "\n次に、銃を画面の正面に向けて「初期値を確定」を押してください");
+        }
+
+        Quaternion ZLatest => zq[(zHead + ZHist - 1) % ZHist];
+
+        /// <summary>ここ 1 秒くらいの回転の速さ（°/秒）。止めているのに 0 にならなければ回り続けている</summary>
+        float ZSpeed()
+        {
+            if (zCount < 10) return 0;
+            int oldest = (zHead + ZHist - zCount) % ZHist;
+            float span = zt[(zHead + ZHist - 1) % ZHist] - zt[oldest];
+            return span > 0.2f ? Quaternion.Angle(zq[oldest], ZLatest) / span : 0;
+        }
+
+        /// <summary>ここ 0.25 秒くらいでどれだけ動いたか（度）</summary>
+        float ZMotion()
+        {
+            float max = 0;
+            for (int i = 0; i < Mathf.Min(zCount, 15); i++) max = Mathf.Max(max, Quaternion.Angle(zq[(zHead + ZHist - 1 - i) % ZHist], ZLatest));
+            return max;
+        }
+
+        void DrawZero(AimInput aim, bool connected)
+        {
+            GUILayout.Space(10);
+            GUILayout.Label("<b>初期値（0,0,0）と回り続けの補正</b>", text);
+            GUILayout.Label("止めているのに照準が回り続けるときは ①銃を机に置いて「回り続けを測る」 ②銃を画面の正面に向けて「初期値を確定」", small);
+            if (connected) GUILayout.Label($"今の回転の速さ {ZSpeed():0.00}°/秒（止めていて 0.05 より大きければ回り続けている）", small);
+
+            GUILayout.BeginHorizontal();
+            GUI.enabled = connected && !driftMeasuring;
+            if (GUILayout.Button("初期値を確定（今の向き = 0,0,0）", btn))
+            {
+                if (zCount < 15 || ZMotion() > 2.5f) zeroMessage = "<color=#f97>動いています。銃を止めてから押してください</color>";
+                else { aim.SetZeroNow(); zeroMessage = "<color=#7f7>初期値を保存しました。今の向きが 上下 0・左右 0・ひねり 0 です</color>"; Session.Hud.Toast("初期値を確定しました"); }
+            }
+            GUI.enabled = true;
+            if (aim.Zero.HasPose && GUILayout.Button("消す", btn, GUILayout.Width(80))) { aim.ClearZeroPose(); aim.Recenter(); zeroMessage = null; }
+            GUILayout.EndHorizontal();
+
+            GUILayout.BeginHorizontal();
+            GUI.enabled = connected;
+            if (driftMeasuring)
+            {
+                float left = DriftSeconds - (Time.realtimeSinceStartup - driftStart);
+                if (GUILayout.Button($"測っています… あと {Mathf.Max(0, left):0} 秒（触らない） / やめる", btn)) driftMeasuring = false;
+            }
+            else if (GUILayout.Button($"回り続けを測る（置いたまま {DriftSeconds:0} 秒）", btn))
+            {
+                driftMeasuring = true; driftStart = Time.realtimeSinceStartup; dCount = 0; zeroMessage = null;
+            }
+            GUI.enabled = true;
+            if (aim.Zero.HasDrift && !driftMeasuring && GUILayout.Button("消す", btn, GUILayout.Width(80))) { aim.SetDrift(Vector3.zero, false); zeroMessage = null; }
+            GUILayout.EndHorizontal();
+
+            string poseState = aim.Zero.HasPose ? "<color=#7f7>初期値: 確定済み</color>" : "初期値: なし";
+            string driftState = aim.Zero.HasDrift ? $"<color=#7f7>回り続けの補正: {aim.Zero.DriftDegPerSec.magnitude:0.000}°/秒</color>" : "回り続けの補正: なし";
+            GUILayout.Label(poseState + "    " + driftState, small);
+            if (zeroMessage != null) GUILayout.Label(zeroMessage, text);
         }
 
         void DrawAxisFix(AimInput aim, bool connected)
@@ -152,6 +246,7 @@ namespace TsuriIto
                 fixSubscribed = true;
             }
             UpdateAxisFix(kb);
+            UpdateZero();
             stage.gameObject.SetActive(IsOpen);
             if (!IsOpen) return;
 
@@ -253,7 +348,7 @@ namespace TsuriIto
 
 
         // ---------------------------------------------------------------- パネル（720 の高さ基準で拡大して描く）
-        const float PanelW = 500f;
+        const float PanelW = 530f;
 
         void Styles()
         {
@@ -280,7 +375,7 @@ namespace TsuriIto
             var rx = aim.Receiver;
 
             GUILayout.BeginArea(new Rect(10, 10, PanelW, 700), panel);
-            scroll = GUILayout.BeginScrollView(scroll);
+            scroll = GUILayout.BeginScrollView(scroll, false, true, GUIStyle.none, GUI.skin.verticalScrollbar);   // 縦だけスクロール（幅は変えない）
 
             GUILayout.BeginHorizontal();
             GUILayout.Label("デベロッパーツール", head);
@@ -354,6 +449,7 @@ namespace TsuriIto
             else GUILayout.Label("まだキャリブレーションしていません（従来の軸設定を使用中）", small);
 
             DrawAxisFix(aim, connected);
+            DrawZero(aim, connected);
 
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("正面リセット (R)", btn)) aim.Recenter();
@@ -405,7 +501,7 @@ namespace TsuriIto
                 var q = g.RawQuat;
                 GUILayout.Label($"欠落 {rx.LostPackets}  チェックサム誤り {rx.ChecksumErrors}  トリガー {(g.Trigger ? "押" : "-")}  キャリブ {(g.Calib ? "押" : "-")}  LED {g.LedMode}", small);
                 GUILayout.Label($"クォータニオン w {q.w:+0.00;-0.00} x {q.x:+0.00;-0.00} y {q.y:+0.00;-0.00} z {q.z:+0.00;-0.00}", small);
-                GUILayout.Label($"加速度 {g.RawAccel}", small);
+                GUILayout.Label($"加速度 {g.RawAccel}" + (aim.Zero.HasPose ? $"   初期値からの差 {g.RawAccel - Vector3Int.RoundToInt(aim.Zero.Accel0)}" : ""), small);
             }
             if (aim.AxisFix != null) GUILayout.Label("軸の修正モードを使用中は、キャリブレーションも下の手動の軸設定も使われません", warn);
             if (aim.PoseCalib != null)

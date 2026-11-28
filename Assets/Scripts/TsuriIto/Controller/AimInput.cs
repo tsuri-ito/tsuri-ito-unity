@@ -47,6 +47,7 @@ namespace TsuriIto
         public void SetPoseCalibration(GunPoseCalibration c)
         {
             PoseCalib = c;
+            ClearZeroPose();   // 姿勢の求め方が変わったので、初期値は決め直す
             if (c != null) { SetAxisFix(null); c.Save(SlotKey); Recenter(); } else GunPoseCalibration.Delete(SlotKey);
         }
 
@@ -55,6 +56,7 @@ namespace TsuriIto
         public void SetAxisFix(GunAxisFix f)
         {
             AxisFix = f;
+            ClearZeroPose();
             if (f != null) { f.Save(SlotKey); Recenter(); } else GunAxisFix.Delete(SlotKey);
         }
 
@@ -69,10 +71,50 @@ namespace TsuriIto
         {
             get
             {
+                var b = BasePose;
+                return b.HasValue ? Zero.Apply(b.Value) : (Quaternion?)null;
+            }
+        }
+
+        /// <summary>初期値（0,0,0）をかける前の姿勢（軸の修正 / キャリブレーション / 手動の軸設定）</summary>
+        public Quaternion? BasePose
+        {
+            get
+            {
                 if (!UsingGun) return null;
-                if (AxisFix != null) return AxisFix.Apply(Receiver.GetGun(GunId).RawQuat);
+                if (AxisFix != null) return AxisFix.Apply(CompensatedRaw);
                 return PoseWithoutAxisFix;
             }
+        }
+
+        // ---------------------------------------------------------------- 初期値（0,0,0）と回り続けの補正
+        /// <summary>初期値と回り続けの補正（使わないときも空のものが入っている）</summary>
+        public GunZero Zero { get; private set; } = new GunZero();
+
+        /// <summary>回り続けた分を取り除いた生のクォータニオン（キャリブレーションや軸の修正の記録にもこれを使う）</summary>
+        public Quaternion CompensatedRaw => Zero.Compensate(Receiver.GetGun(GunId).RawQuat, Time.realtimeSinceStartup);
+
+        /// <summary>今の向きを 上下 0・左右 0・ひねり 0 にして保存する</summary>
+        public void SetZeroNow()
+        {
+            var b = BasePose;
+            if (!b.HasValue) return;
+            Zero.Pose0 = b.Value; Zero.Accel0 = Receiver.GetGun(GunId).RawAccel; Zero.Yaw = 0; Zero.HasPose = true;
+            Zero.Save(SlotKey);
+            centered = true; smoothAim = Vector2.zero;
+            Recentered?.Invoke();
+        }
+
+        public void ClearZeroPose() { if (!Zero.HasPose) return; Zero.HasPose = false; Zero.Save(SlotKey); }
+
+        /// <summary>回り続ける速さを設定する（今の向きが飛ばないよう、初期値も合わせて直す）</summary>
+        public void SetDrift(Vector3 degPerSec, bool enabled)
+        {
+            var before = BasePose;
+            Zero.DriftDegPerSec = enabled ? degPerSec : Vector3.zero; Zero.HasDrift = enabled; Zero.DriftRefTime = Time.realtimeSinceStartup;
+            var after = BasePose;
+            if (Zero.HasPose && before.HasValue && after.HasValue) Zero.Pose0 = Zero.Pose0 * Quaternion.Inverse(before.Value) * after.Value;
+            Zero.Save(SlotKey);
         }
 
         /// <summary>軸の修正を使わないときの姿勢（的のキャリブレーション、または手動の軸設定）。軸の修正モードで「いままでの読み方」を調べるのに使う</summary>
@@ -81,7 +123,7 @@ namespace TsuriIto
             get
             {
                 if (!UsingGun) return null;
-                var raw = Receiver.GetGun(GunId).RawQuat;
+                var raw = CompensatedRaw;
                 if (PoseCalib != null) return PoseCalib.Pose(raw);
                 // 従来の方法：ToUnity → 銃口の軸 → 正面リセット → 反転（反転は鏡に映すのと同じ）
                 Vector3 barrel = barrelAxis.sqrMagnitude > 0 ? barrelAxis.normalized : Vector3.right;
@@ -119,6 +161,7 @@ namespace TsuriIto
             LoadCalibration();
             PoseCalib = GunPoseCalibration.Load(SlotKey);
             AxisFix = GunAxisFix.Load(SlotKey);
+            Zero = GunZero.Load(SlotKey);
             Receiver.ButtonEvent += OnButton;
             BoundMac = PlayerPrefs.GetString(BindPref, "");
             Receiver.GunDisconnected += id => { if (id == GunId) GunId = -1; };
@@ -130,6 +173,7 @@ namespace TsuriIto
             Slot = 1; Partner = first; first.Partner = this;
             PoseCalib = GunPoseCalibration.Load(SlotKey);
             AxisFix = GunAxisFix.Load(SlotKey);
+            Zero = GunZero.Load(SlotKey);
             BoundMac = PlayerPrefs.GetString(BindPref, "");
             GunId = -1;
         }
@@ -275,8 +319,10 @@ namespace TsuriIto
         {
             if (UsingGun)
             {
-                if (AxisFix != null) AxisFix.Recenter(Receiver.GetGun(GunId).RawQuat);
-                else if (PoseCalib != null) PoseCalib.Recenter(Receiver.GetGun(GunId).RawQuat);
+                // 初期値を決めてあれば、初期値の左右だけを合わせる（上下・ひねりの 0 はそのまま）
+                if (Zero.HasPose) Zero.Recenter(BasePose.Value);
+                else if (AxisFix != null) AxisFix.Recenter(CompensatedRaw);
+                else if (PoseCalib != null) PoseCalib.Recenter(CompensatedRaw);
                 else centerYaw = BarrelYawPitch().yaw;
             }
             centered = true;
@@ -286,7 +332,7 @@ namespace TsuriIto
 
         (float pitch, float yaw) BarrelYawPitch()
         {
-            var q = Receiver.ToUnity(Receiver.GetGun(GunId).RawQuat);
+            var q = Receiver.ToUnity(CompensatedRaw);
             Vector3 d = q * (barrelAxis.sqrMagnitude > 0 ? barrelAxis.normalized : Vector3.right);
             return (Mathf.Asin(Mathf.Clamp(d.y, -1f, 1f)) * Mathf.Rad2Deg, Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg);
         }

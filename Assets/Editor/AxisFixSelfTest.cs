@@ -66,7 +66,53 @@ public static class AxisFixSelfTest
         bool rejectsMixed = bad.fix == null;
         if (!rejectsMixed) { fails++; Debug.LogError("mixed motion was accepted"); }
 
+        fails += ZeroTest(rng);
         Debug.Log($"AxisFixSelfTest: mixed rejected={rejectsMixed}, fails={fails}");
         if (Application.isBatchMode) EditorApplication.Exit(fails == 0 ? 0 : 1);
+    }
+
+    /// <summary>回り続け（一定の速さのドリフト）を測って打ち消し、初期値からの差が正しく出るか</summary>
+    static int ZeroTest(System.Random rng)
+    {
+        int fails = 0;
+        float worst = 0;
+        for (int c = 0; c < 50; c++)
+        {
+            var axis = new Vector3((float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() - 0.5f).normalized;
+            float speed = 0.05f + (float)rng.NextDouble() * 2f;   // °/秒
+            var sw = Quaternion.Euler((float)rng.NextDouble() * 360f, (float)rng.NextDouble() * 360f, 0);
+            Quaternion Raw(Quaternion g, float t) => Quaternion.AngleAxis(speed * t, axis) * sw * g;
+
+            // 置いたまま 5 秒（60 回/秒）
+            var q = new Quaternion[300]; var t = new float[300];
+            var desk = Quaternion.Euler(10, 70, 5);
+            for (int i = 0; i < 300; i++) { t[i] = 3f + i / 60f; q[i] = Raw(desk, t[i]); }
+            var (rate, err) = GunZero.MeasureDrift(q, t, 300);
+            if (err != null) { fails++; Debug.LogError($"zero case {c}: {err}"); continue; }
+            var z = new GunZero { HasDrift = true, DriftDegPerSec = rate, DriftRefTime = 8f };
+
+            // 初期値を確定（銃は正面）→ 以降の姿勢は、正面からの差になるか（時間がたっても回らないか）
+            z.Pose0 = z.Compensate(Raw(Quaternion.identity, 10f), 10f); z.HasPose = true;
+            for (int k = 0; k < 20; k++)
+            {
+                float time = 10f + k * 30f;   // 10 分まで
+                var g = Quaternion.Euler(((float)rng.NextDouble() - 0.5f) * 60f, ((float)rng.NextDouble() - 0.5f) * 90f, ((float)rng.NextDouble() - 0.5f) * 60f);
+                // ここでの「ゲームの姿勢」= 補正後の生の値そのもの（軸の設定がちょうど合っている場合）
+                var got = z.Apply(z.Compensate(Raw(g, time), time));
+                // 正面を基準にした差。補正は「基準の時刻（8 秒）のセンサーの向き」にそろえるので、その向きで見た回転になる
+                var w = Quaternion.AngleAxis(speed * 8f, axis) * sw;
+                var want = w * g * Quaternion.Inverse(w);
+                float e = Quaternion.Angle(got, want);
+                worst = Mathf.Max(worst, e);
+                if (e > 0.5f) { fails++; Debug.LogError($"zero case {c}: off by {e:0.00}° at {time:0}s (drift {speed:0.00}°/s)"); break; }
+            }
+        }
+        // 動かしたら失敗になるか
+        var mq = new Quaternion[300]; var mt = new float[300];
+        for (int i = 0; i < 300; i++) { mt[i] = i / 60f; mq[i] = Quaternion.Euler(0, Mathf.Sin(i / 30f) * 10f, 0); }
+        bool rejectsMoving = GunZero.MeasureDrift(mq, mt, 300).error != null;
+        if (!rejectsMoving) { fails++; Debug.LogError("moving gun was accepted as drift"); }
+        Debug.Log($"AxisFixSelfTest: zero/drift worst error {worst:0.00}°, moving rejected={rejectsMoving}");
+        return fails;
     }
 }
