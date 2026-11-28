@@ -49,7 +49,7 @@ namespace TsuriIto
         }
 
         // タイトル画面の背景で魚を泳がせるための計算（誰も撃たない）
-        GameSimulation attract;
+        readonly WorldState titleState = new WorldState();   // タイトル・待ち中に見せる空の海
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
@@ -92,8 +92,6 @@ namespace TsuriIto
             Hud.Session = this;
             gameObject.AddComponent<DevTools>().Session = this;
 
-            attract = new GameSimulation();
-            attract.Origin = Stage.Cam.transform.position;
         }
 
         // ---------------------------------------------------------------- モード切り替え
@@ -154,6 +152,8 @@ namespace TsuriIto
         public void HostStartRound()
         {
             if (Sim == null || Mode == SessionMode.Client) return;
+            // 前のラウンドの演出・ポップアップを消してから始める
+            View.ClearEffects(); Hud.ResetForNewMode(); Fx.I?.ClearAll(); Stage.CamFx.ResetFx();
             Sim.StartRound();
             if (Mode == SessionMode.Solo) OnLocalRoundStarted();
         }
@@ -243,8 +243,18 @@ namespace TsuriIto
 
         GameSimulation NewSim() => new GameSimulation { Origin = Stage.Cam.transform.position };
 
+        /// <summary>
+        /// モードを切り替えるときの後片付け。前のゲームの計算・表示・演出をすべて止めて消す
+        /// （タイトル ⇄ ゲーム、もう一度遊ぶ、など。ここを通らずにモードを変えない）
+        /// </summary>
         void Cleanup()
         {
+            serverRequestSeq++;   // 前のゲームへのサーバーの返事は捨てる
+            View?.Clear();
+            Hud?.ResetForNewMode();
+            Fx.I?.ClearAll();
+            Stage?.CamFx?.ResetFx();
+            lastCountdown = lastTick = -1;
             Host?.Dispose(); Host = null;
             Client?.Dispose(); Client = null;
             Sim = null;
@@ -270,9 +280,9 @@ namespace TsuriIto
             switch (Mode)
             {
                 case SessionMode.Title:
-                    attract.Tick(dt);
+                    // タイトルでは何も動かさない（海の背景だけ。魚・網は出さない）
                     View.LocalPlayerId = -1;
-                    Show(attract.State, false);
+                    Show(titleState, false);
                     break;
 
                 case SessionMode.Solo:
@@ -294,8 +304,7 @@ namespace TsuriIto
                     Client.Update(dt);
                     View.LocalPlayerId = Client.PlayerId;
                     if (Client.HasSnapshot) Show(Client.State, true);
-                    else Show(attract.State, false);
-                    if (!Client.HasSnapshot) attract.Tick(dt);
+                    else Show(titleState, false);   // ホストから届くまでは空の海
                     break;
             }
             UpdateMoodAndCues();

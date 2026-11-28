@@ -48,6 +48,15 @@ namespace TsuriIto
         }
 
         public void Toast(string msg) { toast = msg; toastTimer = 3f; }
+
+        /// <summary>前のゲームの表示（ポップアップ・バナー・スコアの数字など）を全部消す。モードを切り替えるたびに呼ぶ</summary>
+        public void ResetForNewMode()
+        {
+            popups.Clear(); scoreFloats.Clear(); tally.Clear();
+            shownScore.Clear(); scoreBump.Clear();
+            bannerTimer = 0; recenterFlash = 0;
+            lastPhase = GamePhase.Lobby; phaseTime = 0; lastLeader = -1;
+        }
         /// <summary>タイトルの「ふたりで対戦」の準備画面を開く（自動テスト用）</summary>
         public void OpenVersusSetup() => versusSetup = true;
 

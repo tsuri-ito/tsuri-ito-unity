@@ -15,6 +15,7 @@ namespace TsuriIto
     ///   -nogun                : ドングルを開かない（エディタがドングルを使っている間に試す用）
     ///   -dual                 : ひとりで遊ぶを二丁拳銃で始める（左手でも撃つ）
     ///   -versus               : 通信なしのふたり対戦で始める（ボットが 1P と 2P の両方で撃つ）。開始前に準備画面も撮る
+    ///   -replay               : ラウンドのあと、タイトルに戻って（撮る）もう一度始める（撮る）。前のゲームの表示が残らないかの確認
     ///   -fakeserver           : 外部サーバーの代わりに仮サーバーを使う（名前を受け取る・結果を送るの確認用）
     /// </summary>
     public class DevAutoTest : MonoBehaviour
@@ -55,6 +56,12 @@ namespace TsuriIto
             if (versus && At(1f)) session.Hud.OpenVersusSetup();
             if (At(2f)) { Capture(versus ? "versus_setup" : "title"); shotFrame = Time.frameCount; }
             if (versus && At(24f)) Capture("result");
+            bool replay = Environment.GetCommandLineArgs().Contains("-replay");
+            if (replay && At(19.5f)) { Capture("before_title"); }
+            if (replay && At(20f)) session.BackToTitle();
+            if (replay && At(20.6f)) Capture("title_after_game");
+            if (replay && At(21f)) session.StartSolo(false);
+            if (replay && At(21.4f)) Capture("replay_start");
             if (wizard && At(9f)) FindAnyObjectByType<CalibrationWizard>()?.Begin();
             if (reconnect && (At(5f) || At(8f) || At(11f) || At(14f)))
             {
@@ -104,7 +111,7 @@ namespace TsuriIto
             }
 
             for (int k = 1; k <= 6; k++) if (At(4f + k * 2.5f)) Capture("play" + k);
-            if (t > (versus ? 25f : 21f)) Application.Quit();
+            if (t > (versus ? 25f : Environment.GetCommandLineArgs().Contains("-replay") ? 22.5f : 21f)) Application.Quit();
         }
 
         void Capture(string name)

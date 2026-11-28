@@ -73,6 +73,15 @@ namespace TsuriIto
             fish.Clear(); nets.Clear(); crosshairs.Clear();
             if (crosshair2 != null) { Destroy(crosshair2.gameObject); crosshair2 = null; }
             lastEventSeq = -1;
+            ClearEffects();
+        }
+
+        /// <summary>外れた網・捕まった魚の演出（View の子として残っているもの）を消す</summary>
+        public void ClearEffects()
+        {
+            foreach (var a in GetComponentsInChildren<CaughtFishAnim>(true)) Destroy(a.gameObject);
+            foreach (var a in GetComponentsInChildren<NetVanish>(true)) Destroy(a.gameObject);
+            localPulse = localPulse2 = localPulseB = 0;
         }
 
         public void Apply(WorldState s, bool interpolate)

@@ -24,6 +24,8 @@ namespace TsuriIto
         public void Shake(float amount) => shake = Mathf.Max(shake, amount);
         /// <summary>一瞬ズームする（+ でズームイン）</summary>
         public void Punch(float amount) => punch = amount;
+        /// <summary>ゆれ・ズームを止める</summary>
+        public void ResetFx() { shake = 0; punch = 0; }
 
         void LateUpdate()
         {

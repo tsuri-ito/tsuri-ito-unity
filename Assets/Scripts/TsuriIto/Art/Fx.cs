@@ -57,6 +57,12 @@ namespace TsuriIto
             }
         }
 
+        /// <summary>出ている演出を全部消す（モードを切り替えたとき）</summary>
+        public void ClearAll()
+        {
+            for (int i = 0; i < Max; i++) { ps[i].alive = false; tf[i].gameObject.SetActive(false); }
+        }
+
         void Spawn(Kind kind, Vector3 pos, Vector3 vel, float size, Color color, float life, float gravity = 0f, float drag = 0f, float grow = 0f)
         {
             int i = cursor;
