@@ -32,7 +32,10 @@ namespace TsuriIto
         /// <summary>ふたり対戦：スコアの横に飛び出す「+100」</summary>
         class ScoreFloat { public byte player; public string text; public float t; }
         readonly List<ScoreFloat> scoreFloats = new List<ScoreFloat>();
-        int lastLeader = -1;   // ふたり対戦：いまリードしている人（逆転の判定）
+        int lastLeader = -1;
+        // 段階が変わったときのカットイン（斜めの帯 + 集中線 + 大きな文字）
+        string cutTitle, cutSub; Color cutColor; float cutT = -1f;
+        const float CutLen = 1.7f;   // ふたり対戦：いまリードしている人（逆転の判定）
         float phaseTime, bannerAge;
 
         GUIStyle box, label, big, button, field, small;
@@ -52,7 +55,7 @@ namespace TsuriIto
         /// <summary>前のゲームの表示（ポップアップ・バナー・スコアの数字など）を全部消す。モードを切り替えるたびに呼ぶ</summary>
         public void ResetForNewMode()
         {
-            popups.Clear(); scoreFloats.Clear(); tally.Clear();
+            popups.Clear(); scoreFloats.Clear(); tally.Clear(); cutT = -1f;
             shownScore.Clear(); scoreBump.Clear();
             bannerTimer = 0; recenterFlash = 0;
             lastPhase = GamePhase.Lobby; phaseTime = 0; lastLeader = -1;
@@ -85,10 +88,18 @@ namespace TsuriIto
                     popups.Add(new Popup { world = e.Pos, text = $"{(Session.Versus ? Tag(e.Player) + " " : "")}HIT! あと{HpLeftText(e)}", color = color, size = 0.8f });
                     if (Session.Versus && e.Points > 0) scoreFloats.Add(new ScoreFloat { player = e.Player, text = $"+{e.Points}", t = 0 });
                     break;
-                case GameEventType.MaguroAppear: ShowBanner("マグロ出現! 3発当てろ!", new Color(1f, 0.85f, 0.2f)); break;
+                case GameEventType.MaguroAppear: if (cutT < 0 || cutT > CutLen) ShowBanner("マグロ出現! 3発当てろ!", new Color(1f, 0.85f, 0.2f)); break;
                 case GameEventType.RoundStart: ShowBanner("スタート!", Color.white); tally.Clear(); lastLeader = -1; break;
                 case GameEventType.RoundEnd: ShowBanner("しゅうりょう!", Color.white); break;
-                case GameEventType.SardineStorm: ShowBanner("イワシの大群だ! どこを撃っても取れる!", new Color(0.7f, 0.9f, 1f)); break;
+                case GameEventType.SardineStorm: break;   // カットインで知らせる
+                case GameEventType.StageChange:
+                    switch ((RoundStage)e.Species)
+                    {
+                        case RoundStage.Normal: CutIn("ここからが本番!", "魚がどんどん来るぞ!", new Color(1f, 0.55f, 0.15f)); break;
+                        case RoundStage.Storm: CutIn("イワシの大群だーっ!!", "どこを撃っても取れる! 撃ちまくれ!", new Color(0.2f, 0.55f, 0.95f)); break;
+                        case RoundStage.Finale: CutIn("マグロ来襲!!", $"{FishSpecies.All[4].Points}点が 2 匹! 3 発当てて釣り上げろ!", new Color(0.95f, 0.7f, 0.1f)); break;
+                    }
+                    break;
                 case GameEventType.SardineLeave: break;   // すぐマグロ出現のバナーが出るので、ここでは出さない
             }
         }
@@ -98,6 +109,8 @@ namespace TsuriIto
             var f = Session.State?.Fish.FirstOrDefault(x => x.Id == e.FishId);
             return f != null ? $"{f.Hp}発" : "少し";
         }
+
+        void CutIn(string title, string sub, Color c) { cutTitle = title; cutSub = sub; cutColor = c; cutT = 0f; }
 
         string PlayerName(int id) => Session.State?.GetPlayer(id)?.Name ?? $"P{id + 1}";
         /// <summary>ふたり対戦の呼び名（1P / 2P）</summary>
@@ -116,6 +129,7 @@ namespace TsuriIto
         {
             foreach (var p in popups) { p.t += Time.deltaTime; p.world += Vector3.up * Time.deltaTime * 1.2f; }
             foreach (var f in scoreFloats) f.t += Time.deltaTime;
+            if (cutT >= 0) { cutT += Time.deltaTime; if (cutT > CutLen) cutT = -1f; }
             scoreFloats.RemoveAll(f => f.t > 1.1f);
             if (Session.Mode != SessionMode.Title) versusSetup = false;
             CheckLeadChange();
@@ -224,6 +238,7 @@ namespace TsuriIto
                 float ba = Mathf.Clamp01(bannerTimer * 3f);
                 Outlined(new Rect(0, 140, W, 120), banner, Mathf.RoundToInt(56 * PopScale(bannerAge, 1.4f)), new Color(bannerColor.r, bannerColor.g, bannerColor.b, ba));
             }
+            if (Session.Mode != SessionMode.Title) DrawCutIn();
             if (toastTimer > 0) Outlined(new Rect(0, H - 110, W, 40), toast, 24, Color.white);
             if (recenterFlash > 0) Outlined(new Rect(0, H * 0.5f + 40, W, 40), recenterText, 28, Color.white);
             DrawControllerStatus();
@@ -375,6 +390,7 @@ namespace TsuriIto
             }
 
             if (Session.Versus) DrawVersusExtras(s, top);
+            if (s.Phase == GamePhase.Playing) DrawMaguroMarkers();
 
             // ---- 中央：カウントダウン
             if (s.Phase == GamePhase.Countdown)
@@ -485,6 +501,86 @@ namespace TsuriIto
                     float iw = 52, ih = Mathf.Min(28, iw * tex.height / tex.width);
                     GUI.DrawTexture(new Rect(legend.x, iy + (28 - ih) * 0.5f, iw, ih), tex, ScaleMode.ScaleToFit);
                     GUI.Label(new Rect(legend.x + 60, iy + 2, 240, 28), $"{f.Name}  <b>{f.Points}</b>点{(f.Hp > 1 ? $"（{f.Hp}発）" : "")}", small);
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- 演出
+        /// <summary>
+        /// 段階が変わったときのカットイン。斜めの帯がシャッと入ってきて、集中線の中に大きな文字。
+        /// 段ボールの世界のまま、ポップに、でも全力で
+        /// </summary>
+        void DrawCutIn()
+        {
+            if (cutT < 0 || cutTitle == null) return;
+            float t = cutT;
+            // 入り 0.18 秒（右から）→ 止まる → 出 0.25 秒（左へ）
+            float slide = t < 0.18f ? 1f - EaseOut(t / 0.18f) : t > CutLen - 0.25f ? -EaseIn((t - (CutLen - 0.25f)) / 0.25f) : 0f;
+            float dx = slide * (W + 200);
+            // 入った瞬間の白いフラッシュ
+            if (t < 0.15f) { GUI.color = new Color(1, 1, 1, (0.15f - t) * 3f); GUI.DrawTexture(new Rect(0, 0, W, H), white); GUI.color = Color.white; }
+
+            var m = GUI.matrix;
+            GUIUtility.RotateAroundPivot(-6f, new Vector2(W * 0.5f, H * 0.42f) * Scale);
+            float cy = H * 0.42f, bh = 170f;
+            // 帯（段ボールの色の縁 + ステージの色）
+            GUI.color = new Color(0.35f, 0.24f, 0.14f, 0.95f); GUI.DrawTexture(new Rect(dx - 100, cy - bh * 0.5f - 10, W + 200, bh + 20), white);
+            GUI.color = cutColor; GUI.DrawTexture(new Rect(dx - 100, cy - bh * 0.5f, W + 200, bh), white);
+            // 横に流れる集中線
+            var rng = new System.Random(7);
+            for (int i = 0; i < 26; i++)
+            {
+                float ly = cy - bh * 0.5f + (float)rng.NextDouble() * bh;
+                float len = 80 + (float)rng.NextDouble() * 260;
+                float lx = Mathf.Repeat((float)rng.NextDouble() * (W + 400) - t * (900 + i * 25), W + 400) - 200;
+                GUI.color = new Color(1, 1, 1, 0.35f);
+                GUI.DrawTexture(new Rect(dx + lx, ly, len, 3), white);
+            }
+            GUI.color = Color.white;
+            // 文字：どん、と大きく出てから少し揺れる
+            float pop = PopScale(Mathf.Max(0, t - 0.1f), 1.35f);
+            float wob = Mathf.Sin(t * 26f) * Mathf.Exp(-t * 3f) * 4f;
+            Outlined(new Rect(dx, cy - 78 + wob, W, 110), cutTitle, Mathf.RoundToInt(80 * pop), Color.white);
+            Outlined(new Rect(dx, cy + 30, W, 40), cutSub, 28, new Color(1f, 0.97f, 0.8f));
+            GUI.matrix = m;
+        }
+
+        static float EaseOut(float x) => 1f - (1f - x) * (1f - x) * (1f - x);
+        static float EaseIn(float x) => x * x * x;
+
+        /// <summary>マグロの目印：真上に「マグロ! 1000点」、画面の外なら端に矢印。画面のふちも金色に光る</summary>
+        void DrawMaguroMarkers()
+        {
+            var list = Session.View.MaguroOnScreen;
+            if (list.Count == 0) return;
+            float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * 7f);
+            // 画面のふちを金色に
+            var gold = new Color(1f, 0.82f, 0.15f, 0.18f + 0.22f * pulse);
+            GUI.color = gold;
+            GUI.DrawTexture(new Rect(0, 0, W, 10), white); GUI.DrawTexture(new Rect(0, H - 10, W, 10), white);
+            GUI.DrawTexture(new Rect(0, 0, 10, H), white); GUI.DrawTexture(new Rect(W - 10, 0, 10, H), white);
+            GUI.color = Color.white;
+            var cam = Session.Stage.Cam;
+            foreach (var m in list)
+            {
+                if (m == null) continue;
+                var sp = cam.WorldToScreenPoint(m.position);
+                var pos = new Vector2(sp.x, Screen.height - sp.y) / Scale;
+                bool inside = sp.z > 0 && pos.x > 30 && pos.x < W - 30 && pos.y > 90 && pos.y < H - 30;
+                var c = Color.Lerp(new Color(1f, 0.85f, 0.2f), Color.white, pulse * 0.5f);
+                if (inside)
+                {
+                    float bounce = Mathf.Abs(Mathf.Sin(Time.time * 6f)) * 12f;
+                    Outlined(new Rect(pos.x - 150, pos.y - 150 - bounce, 300, 44), "マグロ!", Mathf.RoundToInt(34 + pulse * 6), c);
+                    Outlined(new Rect(pos.x - 150, pos.y - 112 - bounce, 300, 34), $"▼ {FishSpecies.All[4].Points}点", 24, c);
+                }
+                else
+                {
+                    // 画面の外：泳いでくる側の端に矢印
+                    bool left = sp.z > 0 ? pos.x < W * 0.5f : pos.x > W * 0.5f;
+                    float y = Mathf.Clamp(pos.y, 140, H - 120);
+                    float nudge = Mathf.Sin(Time.time * 8f) * 8f;
+                    Outlined(new Rect(left ? 14 + nudge : W - 214 - nudge, y - 24, 200, 48), left ? "◀ マグロ!" : "マグロ! ▶", 32, c);
                 }
             }
         }

@@ -27,6 +27,9 @@ namespace TsuriIto
         int shot;
         bool host, join, reconnect, wizard, started;
         int shotFrame;
+        bool cutinHooked;
+        float cutinAt = -1;
+        string cutinName;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
@@ -114,10 +117,18 @@ namespace TsuriIto
             bool full = Environment.GetCommandLineArgs().Contains("-fullround");
             if (full)
             {
-                // ゲーム開始はおよそ 5.5 秒（カウントダウン 3 秒）。0-8 おだやか / 8-18 ふつう / 18-23 イワシ / 23-30 マグロ
-                var shots = new (float at, string name)[] { (10f, "calm"), (18f, "normal"), (24.5f, "storm1"), (27f, "storm2"), (30f, "finale1"), (33f, "finale2"), (39f, "result") };
+                // ゲーム開始はおよそ 6〜7 秒（起動の遅れ + カウントダウン 3 秒）。0-5 おだやか / 5-10 ふつう / 10-18 イワシ / 18-30 マグロ
+                var shots = new (float at, string name)[] { (10f, "calm"), (14.5f, "normal"), (20f, "storm1"), (23f, "storm2"),
+                                                            (28.5f, "finale1"), (33f, "finale2"), (41f, "result") };
+                // カットインは、段階が変わった 0.5 秒後に撮る
+                if (!cutinHooked && session.View != null)
+                {
+                    cutinHooked = true;
+                    session.View.EventReceived += e => { if (e.Type == GameEventType.StageChange) { cutinAt = t + 0.5f; cutinName = "cutin_" + (RoundStage)e.Species; } };
+                }
+                if (cutinAt > 0 && t >= cutinAt) { cutinAt = -1; Capture(cutinName); }
                 foreach (var (at, name) in shots) if (At(at)) { Capture(name); Debug.Log($"AutoTest {name}: fish={s?.Fish.Count} stage={session.Sim?.Stage} time={s?.TimeLeft:0.0}"); }
-                if (t > 40f) Application.Quit();
+                if (t > 42f) Application.Quit();
                 return;
             }
             for (int k = 1; k <= 6; k++) if (At(4f + k * 2.5f)) Capture("play" + k);

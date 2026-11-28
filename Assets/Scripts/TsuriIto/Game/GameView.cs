@@ -43,6 +43,9 @@ namespace TsuriIto
             public Vector3 target;
             public FishData data;
             public float hitShake, flash, swing, swingVel, sparkleTimer;
+            public Vector3 lastTarget;
+            public float tilt;          // 進む向きに合わせた傾き（右下 → 左上に泳ぐイワシ）
+            public Transform aura;      // マグロの金色のオーラ
         }
 
         class NetView
@@ -59,7 +62,7 @@ namespace TsuriIto
         readonly Texture2D[] netTex = new Texture2D[4];
         readonly Texture2D[] ringTex = new Texture2D[4];
         readonly Material[] ropeMat = new Material[4];
-        Texture2D stickTex, shadowTex;
+        Texture2D stickTex, shadowTex, auraTex;
         int lastEventSeq = -1;
         float localPulse;      // 自分の照準のぷにっと（撃った・当てた）
         bool localHitMark;
@@ -79,13 +82,21 @@ namespace TsuriIto
         /// <summary>外れた網・捕まった魚の演出（View の子として残っているもの）を消す</summary>
         public void ClearEffects()
         {
+            foreach (var f in swarm) if (f.t != null) Destroy(f.t.gameObject);
+            swarm.Clear();
             foreach (var a in GetComponentsInChildren<CaughtFishAnim>(true)) Destroy(a.gameObject);
             foreach (var a in GetComponentsInChildren<NetVanish>(true)) Destroy(a.gameObject);
             localPulse = localPulse2 = localPulseB = 0;
         }
 
+        /// <summary>今の段階（イワシの大群の手前の群れなどに使う）</summary>
+        public RoundStage Stage { get; private set; } = RoundStage.Normal;
+        /// <summary>画面に出ているマグロ（HUD の目印に使う）</summary>
+        public readonly List<Transform> MaguroOnScreen = new List<Transform>();
+
         public void Apply(WorldState s, bool interpolate)
         {
+            Stage = s.Phase == GamePhase.Playing ? s.Stage : RoundStage.Normal;
             // ---- イベント（同じものが何回か届くので、連番で 1 回だけ処理する）
             // 捕まった魚は WorldState から消えているので、表示を消す前に処理する
             foreach (var e in s.Events)
@@ -223,6 +234,22 @@ namespace TsuriIto
             {
                 var sp = FishSpecies.Get(v.data.Species);
                 v.root.position = Vector3.Lerp(v.root.position, v.target + Vector3.right * v.data.Dir * sp.Speed * 0.03f, k);
+                // 進む向きに合わせて傾ける（上へ進む魚は頭が上を向く）
+                var mv = v.target - v.lastTarget;
+                if (mv.sqrMagnitude > 1e-6f && mv.sqrMagnitude < 4f)
+                {
+                    float want = Mathf.Atan2(mv.y, Mathf.Abs(mv.x) + 1e-4f) * Mathf.Rad2Deg;
+                    if (sp.Pattern != FishPattern.Iwashi) want *= 0.3f;   // ふつうの魚はゆらゆら分は少しだけ
+                    v.tilt = Mathf.Lerp(v.tilt, Mathf.Clamp(want, -40f, 40f), 1f - Mathf.Exp(-8f * dt));
+                }
+                v.lastTarget = v.target;
+                if (v.aura != null)
+                {
+                    // マグロ：金色の輪がゆっくり回りながら、どくん、どくん
+                    float beat = 1f + Mathf.Pow(Mathf.Abs(Mathf.Sin(Time.time * 3.2f)), 6f) * 0.18f;
+                    v.aura.localScale = new Vector3(sp.Length * 1.35f, sp.Length * 0.85f, 1) * beat;
+                    v.aura.localRotation = Quaternion.Euler(0, 0, Time.time * 40f);
+                }
 
                 // 吊るした人形の振り子：進む向きと反対へ少し傾き、ばねで戻る
                 float rest = -v.data.Dir * Mathf.Min(10f, sp.Speed * 1.6f) + Mathf.Sin(Time.time * 1.3f + v.data.Id) * 3f;
@@ -234,7 +261,7 @@ namespace TsuriIto
                 float t = Time.time * (2.5f + sp.Speed * 0.6f) + v.data.Id;
                 float shake = v.hitShake > 0 ? Mathf.Sin(Time.time * 60f) * 14f * v.hitShake : 0f;
                 v.hitShake = Mathf.Max(0, v.hitShake - dt);
-                var rot = Quaternion.Euler(0, Mathf.Sin(t) * 16f, Mathf.Sin(t * 0.5f) * 3f + shake);
+                var rot = Quaternion.Euler(0, Mathf.Sin(t) * 16f, Mathf.Sin(t * 0.5f) * 3f + shake + v.tilt * v.data.Dir);
                 if (v.data.Hp < sp.Hp) rot *= Quaternion.Euler(0, 0, -10f * (sp.Hp - v.data.Hp) * v.data.Dir);   // 弱った魚は傾く
                 v.card.localRotation = rot;
                 v.card.localScale = new Vector3(v.data.Dir * (1f + Mathf.Sin(t * 2f) * 0.035f), 1f - Mathf.Sin(t * 2f) * 0.02f, 1);
@@ -257,6 +284,10 @@ namespace TsuriIto
                 if (sp.Hp >= 3 && (v.sparkleTimer -= dt) <= 0) { v.sparkleTimer = 0.08f; Fx.I?.Sparkle(v.root.position, sp.Length * 0.45f); }
             }
 
+            MaguroOnScreen.Clear();
+            foreach (var v in fish.Values) if (v.aura != null) MaguroOnScreen.Add(v.root);
+            UpdateSwarm(dt);
+
             foreach (var n in nets.Values)
             {
                 n.t.position = Vector3.Lerp(n.t.position, n.target, k);
@@ -267,6 +298,61 @@ namespace TsuriIto
                 UpdateRope(n.rope, n.launch, n.t.position, n.age);
                 if ((n.trailTimer -= dt) <= 0) { n.trailTimer = 0.035f; Fx.I?.Trail(n.t.position); }
             }
+        }
+
+        // ---------------------------------------------------------------- イワシの大群の「手前の群れ」（見た目だけ。当たり判定なし）
+        // カメラのすぐ前を、右下から左上へ大きなイワシがずらずら横切る。群れに巻き込まれた感じを出す
+        class SwarmFish { public Transform t; public Vector3 local, vel; public float spin, life; }
+        readonly List<SwarmFish> swarm = new List<SwarmFish>();
+        float swarmTimer;
+        Texture2D iwashiTex;
+        Material swarmMat;
+
+        void UpdateSwarm(float dt)
+        {
+            bool storm = Stage == RoundStage.Storm;
+            if (storm)
+            {
+                swarmTimer -= dt;
+                while (swarmTimer <= 0)
+                {
+                    swarmTimer += 0.035f;
+                    SpawnSwarmFish();
+                }
+            }
+            var cam = Cam.transform;
+            for (int i = swarm.Count - 1; i >= 0; i--)
+            {
+                var f = swarm[i];
+                f.life += dt;
+                f.local += f.vel * dt * (storm ? 1f : 1.8f);   // 大群が終わったら速く去る
+                f.t.position = cam.position + cam.rotation * f.local;
+                // 絵は左向きにしてあるので、少し時計回りに傾けて頭を左上へ。尾をぱたぱた
+                f.t.rotation = cam.rotation * Quaternion.Euler(0, Mathf.Sin(f.life * 22f + f.spin) * 18f, -28f + f.spin * 0.15f);
+                if (f.local.x < -f.local.z * 1.4f - 1.5f || f.local.y > f.local.z * 0.9f + 1.5f || f.life > 4f) { Destroy(f.t.gameObject); swarm.RemoveAt(i); }
+            }
+        }
+
+        void SpawnSwarmFish()
+        {
+            iwashiTex ??= CardboardArt.FishTextures(FishSpecies.Iwashi)[0];
+            float z = Random.Range(1.6f, 4.2f);
+            float w = z * 0.9f, h = z * 0.5f;
+            // 右下の外から（右の辺と下の辺に沿ってばらまく）
+            Vector3 start = Random.value < 0.6f ? new Vector3(w + 0.6f, Random.Range(-h - 0.5f, h * 0.6f), z) : new Vector3(Random.Range(-w * 0.2f, w + 0.6f), -h - 0.6f, z);
+            float speed = Random.Range(7f, 11f) * (z / 3f);
+            var vel = new Vector3(-1f, 0.55f + Random.Range(-0.08f, 0.08f), 0).normalized * speed;
+            float len = Random.Range(0.55f, 0.85f) * (z / 3f);
+            // マテリアルは 1 つを使い回す（1 秒に何十匹も出すので）
+            swarmMat ??= CardboardArt.NewMaterial(iwashiTex, 0.4f);
+            var go = new GameObject("SwarmIwashi");
+            go.transform.SetParent(transform, false);
+            go.transform.localScale = new Vector3(-len, len * iwashiTex.height / iwashiTex.width, 1f);   // x を負にして左向き
+            go.AddComponent<MeshFilter>().sharedMesh = CardboardArt.Quad;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = swarmMat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            swarm.Add(new SwarmFish { t = go.transform, local = start, vel = vel, spin = Random.Range(-30f, 30f) });
         }
 
         /// <summary>網のロープ：撃った位置から網まで、少したるませて描く</summary>
@@ -319,8 +405,19 @@ namespace TsuriIto
                 stickTex.SetPixels(new[] { CardboardArt.CardboardDark, CardboardArt.Cardboard, CardboardArt.CardboardDark, CardboardArt.Cardboard });
                 stickTex.Apply();
             }
-            var stick = CardboardArt.Card("Stick", stickTex, new Vector2(0.07f, stickLen), body, 0f);
-            stick.transform.localPosition = new Vector3(0, h * 0.35f + stickLen * 0.5f, 0.05f);
+            // イワシの大群は割りばしなし（何百本も吊るすと画面が棒だらけになる）
+            if (sp.Pattern != FishPattern.Iwashi)
+            {
+                var stick = CardboardArt.Card("Stick", stickTex, new Vector2(0.07f, stickLen), body, 0f);
+                stick.transform.localPosition = new Vector3(0, h * 0.35f + stickLen * 0.5f, 0.05f);
+            }
+            Transform aura = null;
+            if (sp.Pattern == FishPattern.Maguro)
+            {
+                auraTex ??= CardboardArt.Circle(new Color(1f, 0.85f, 0.2f, 0.28f), new Color(1f, 0.95f, 0.5f, 0.95f), 0.1f);
+                aura = CardboardArt.Card("MaguroAura", auraTex, Vector2.one, body, 0.4f).transform;
+                aura.localPosition = new Vector3(0, 0, 0.12f);   // 魚の後ろ
+            }
 
             // 影
             shadowTex ??= CardboardArt.Circle(new Color(0.05f, 0.1f, 0.2f, 0.5f), new Color(0.05f, 0.1f, 0.2f, 0.5f), 0f);
@@ -332,7 +429,7 @@ namespace TsuriIto
             return new FishView
             {
                 root = root, hanger = hanger, card = card, shadow = shadow, cardRenderers = renderers.ToArray(),
-                target = f.Pos, data = f, swing = -f.Dir * 8f,
+                target = f.Pos, lastTarget = f.Pos, data = f, swing = sp.Pattern == FishPattern.Iwashi ? 0f : -f.Dir * 8f, aura = aura,
             };
         }
 

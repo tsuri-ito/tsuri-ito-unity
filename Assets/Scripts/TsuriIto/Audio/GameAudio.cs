@@ -2,13 +2,15 @@ using UnityEngine;
 
 namespace TsuriIto
 {
-    public enum MusicMood { Calm, Play, Tense, None }
+    public enum MusicMood { Calm, Play, Tense, None, Storm }
 
     /// <summary>効果音・BGM・環境音を鳴らす。音はすべて SoundSynth で起動時に作る</summary>
     public class GameAudio : MonoBehaviour
     {
         public AudioClip Fire, Hit, Catch, Combo, Fanfare, Warning, Beep, BeepHigh, Whistle, Gong, Tick, Bubble, Click;
-        AudioClip music, musicTense, ambience;
+        /// <summary>カットインの「ジャーン!」、イワシの群れの「ザザーッ」、マグロ登場のテーマ</summary>
+        public AudioClip Sting, Rush, MaguroTheme;
+        AudioClip music, musicTense, musicStorm, ambience;
 
         AudioSource[] sfx;
         int next;
@@ -26,6 +28,7 @@ namespace TsuriIto
             BeepHigh = SoundSynth.Beep(1320f, 0.3f); Whistle = SoundSynth.Whistle(); Gong = SoundSynth.Gong();
             Tick = SoundSynth.Tick(); Bubble = SoundSynth.Bubble(); Click = SoundSynth.Click();
             music = SoundSynth.Music(false); musicTense = SoundSynth.Music(true); ambience = SoundSynth.Ambience();
+            Sting = SoundSynth.Sting(); Rush = SoundSynth.Rush(); MaguroTheme = SoundSynth.MaguroTheme(); musicStorm = SoundSynth.MusicStorm();
 
             sfx = new AudioSource[12];
             for (int i = 0; i < sfx.Length; i++) sfx[i] = NewSource(false);
@@ -64,7 +67,7 @@ namespace TsuriIto
         {
             if (m == mood) return;
             mood = m;
-            var clip = m == MusicMood.Tense ? musicTense : m == MusicMood.None ? null : music;
+            var clip = m == MusicMood.Tense ? musicTense : m == MusicMood.Storm ? musicStorm : m == MusicMood.None ? null : music;
             if (clip != null && activeMusic != null && activeMusic.clip == clip && activeMusic.isPlaying)
             {
                 activeMusic.pitch = m == MusicMood.Calm ? 0.94f : 1f;

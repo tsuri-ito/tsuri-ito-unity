@@ -43,7 +43,7 @@ namespace TsuriIto
                 SpawnWeight = 5, DepthRange = new Vector2(0f, 4f), Wiggle = 0.3f, Pattern = FishPattern.Maguro,
                 Top = new Color(0.10f, 0.15f, 0.32f), Belly = new Color(0.82f, 0.85f, 0.90f), Accent = new Color(1f, 0.85f, 0.15f) },
             // イワシ：ふだんは出ない（SpawnWeight 0）。ラウンドの「イワシの大群」のときだけ、群れで大量に出る。得点はふつうの魚の 1/5
-            new FishSpecies { Id = 5, Key = "iwashi", Name = "イワシ", Hp = 1, Points = 20, Speed = 8f, Length = 1.4f, Aspect = 0.24f,
+            new FishSpecies { Id = 5, Key = "iwashi", Name = "イワシ", Hp = 1, Points = 20, Speed = 9f, Length = 1.3f, Aspect = 0.24f,
                 SpawnWeight = 0, DepthRange = new Vector2(-4.2f, 5f), Wiggle = 0.25f, Pattern = FishPattern.Iwashi, SchoolSize = 10,
                 Top = new Color(0.22f, 0.38f, 0.58f), Belly = new Color(0.90f, 0.93f, 0.96f), Accent = new Color(0.10f, 0.14f, 0.22f) },
         };
@@ -79,17 +79,26 @@ namespace TsuriIto
         public static readonly float[] ComboMultiplier = { 1f, 1.2f, 1.5f, 2f };
         public const float SwimZMin = 9f, SwimZMax = 22f;
 
-        // ---- ラウンドの流れ（ラウンドの長さに対する割合。30 秒なら 0〜8 秒 / 8〜18 秒 / 18〜23 秒 / 23〜30 秒）
+        // ---- ラウンドの流れ（ラウンドの長さに対する割合。30 秒なら 0〜5 秒 / 5〜10 秒 / 10〜18 秒 / 18〜30 秒）
         /// <summary>おだやか：魚が少ない</summary>
-        public const float CalmUntil = 8f / 30f;
+        public const float CalmUntil = 5f / 30f;
         /// <summary>イワシの大群が来る</summary>
-        public const float StormFrom = 18f / 30f;
+        public const float StormFrom = 10f / 30f;
         /// <summary>イワシが去り、マグロが出る（ここまでマグロは出ない）</summary>
-        public const float FinaleFrom = 23f / 30f;
+        public const float FinaleFrom = 18f / 30f;
         public const int CalmMaxFish = 5;
         public const float CalmSpawnSlowdown = 2.2f;
         /// <summary>イワシの大群のときの、画面にいるイワシの上限</summary>
-        public const int StormMaxFish = 180;
-        public const float StormSpawnInterval = 0.06f;
+        public const int StormMaxFish = 200;
+        public const float StormSpawnInterval = 0.32f;
+        /// <summary>イワシの列の長さ（匹）</summary>
+        public const int StreamLengthMin = 14, StreamLengthMax = 24;
+        /// <summary>イワシが泳ぐ奥行き（手前寄り。ふつうの魚は 9〜22）</summary>
+        public const float StormZMin = 6.5f, StormZMax = 12f;
+        /// <summary>イワシが上へ進む速さ（横の速さに対する割合）。右下 → 左上</summary>
+        public const float StormRise = 0.5f;
+        /// <summary>最後の段階でのマグロの同時出現数と、2 匹目が出るまでの秒数</summary>
+        public const int MaxMaguro = 2;
+        public const float SecondMaguroDelay = 2.5f;
     }
 }

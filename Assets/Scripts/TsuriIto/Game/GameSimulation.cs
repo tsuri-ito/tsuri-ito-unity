@@ -81,11 +81,11 @@ namespace TsuriIto
             {
                 case GamePhase.Countdown:
                     s.Countdown -= dt;
-                    if (s.Countdown <= 0) { s.Phase = GamePhase.Playing; s.Fish.Clear(); lastStage = RoundStage.Calm; AddEvent(GameEventType.RoundStart, 0, 0, 0, 0, Vector3.zero); }
+                    if (s.Countdown <= 0) { s.Phase = GamePhase.Playing; s.Fish.Clear(); lastStage = RoundStage.Calm; State.Stage = RoundStage.Calm; secondMaguroAt = -1f; AddEvent(GameEventType.RoundStart, 0, 0, 0, 0, Vector3.zero); }
                     break;
                 case GamePhase.Playing:
                     s.TimeLeft -= dt;
-                    if (s.TimeLeft <= 0) { s.TimeLeft = 0; s.Phase = GamePhase.Result; s.Nets.Clear(); AddEvent(GameEventType.RoundEnd, 0, 0, 0, 0, Vector3.zero); }
+                    if (s.TimeLeft <= 0) { s.TimeLeft = 0; s.Phase = GamePhase.Result; s.Stage = RoundStage.Normal; s.Nets.Clear(); AddEvent(GameEventType.RoundEnd, 0, 0, 0, 0, Vector3.zero); }
                     else OnStageChange();
                     break;
             }
@@ -97,88 +97,128 @@ namespace TsuriIto
         }
 
         // ---------------------------------------------------------------- 魚
-        /// <summary>段階が変わったとき：イワシの大群が来る / 去ってマグロが出る</summary>
+        /// <summary>段階が変わったとき：カットインの合図、イワシの大群、マグロ登場</summary>
         void OnStageChange()
         {
             var st = Stage;
+            State.Stage = st;
             if (st == lastStage) return;
             lastStage = st;
+            AddEvent(GameEventType.StageChange, 0, (byte)st, 0, 0, Vector3.zero);
             if (st == RoundStage.Storm)
             {
                 AddEvent(GameEventType.SardineStorm, 0, FishSpecies.Iwashi.Id, 0, 0, Vector3.zero);
-                // 最初の波：画面の端から端まで、いっせいに群れが押し寄せる
-                for (int i = 0; i < 14; i++) SpawnSchool(FishSpecies.Iwashi, Mathf.Lerp(-0.9f, 0.9f, i / 13f));
+                // 最初の波：画面の右下から左上へ、すでに何本もの列が流れている状態にする
+                for (int i = 0; i < 9; i++) SpawnSardineStream(i / 8f);
                 spawnTimer = 0;
             }
             else if (st == RoundStage.Finale)
             {
                 // イワシは一斉に走り去る（新しくは出さない）
-                foreach (var f in State.Fish) if (f.Species == FishSpecies.Iwashi.Id) f.Speed *= 3f;
+                foreach (var f in State.Fish) if (f.Species == FishSpecies.Iwashi.Id) { f.Speed *= 2.5f; f.Rise *= 2.5f; }
                 AddEvent(GameEventType.SardineLeave, 0, FishSpecies.Iwashi.Id, 0, 0, Vector3.zero);
-                // マグロ登場（ここまでは出さない）
-                var maguro = System.Array.Find(FishSpecies.All, x => x.Pattern == FishPattern.Maguro);
-                if (!State.Fish.Exists(f => f.Species == maguro.Id)) SpawnSchool(maguro);
-                spawnTimer = 0.8f;
+                // マグロ登場（ここまでは出さない）。1 匹目はすぐ、2 匹目は少しあとに逆側から
+                SpawnSchool(Maguro);
+                secondMaguroAt = time + Balance.SecondMaguroDelay;
+                spawnTimer = 1.2f;
             }
         }
 
-        // ---------------------------------------------------------------- 魚
+        static FishSpecies Maguro => System.Array.Find(FishSpecies.All, x => x.Pattern == FishPattern.Maguro);
+        float secondMaguroAt = -1f;
+        int MaguroCount => State.Fish.FindAll(f => f.Species == Maguro.Id).Count;
+
         void SpawnFish(float dt)
         {
-            spawnTimer -= dt;
-            if (spawnTimer > 0) return;
             var stage = Stage;
             bool playing = State.Phase == GamePhase.Playing;
+            // 2 匹目のマグロ
+            if (stage == RoundStage.Finale && secondMaguroAt > 0 && time >= secondMaguroAt)
+            {
+                secondMaguroAt = -1f;
+                if (MaguroCount < Balance.MaxMaguro) SpawnSchool(Maguro);
+            }
+
+            spawnTimer -= dt;
+            if (spawnTimer > 0) return;
 
             if (stage == RoundStage.Storm)
             {
-                // イワシの大群：画面を覆うほど、上から下まで次々に群れが来る
-                spawnTimer = Balance.StormSpawnInterval;
+                // イワシの大群：右下から左上へ、長い列が次々に流れてくる
+                spawnTimer = Balance.StormSpawnInterval * (0.7f + (float)rng.NextDouble() * 0.6f);
                 if (State.Fish.Count >= Balance.StormMaxFish) return;
-                SpawnSchool(FishSpecies.Iwashi);
+                SpawnSardineStream(null);
                 return;
             }
 
             int max = stage == RoundStage.Calm ? Balance.CalmMaxFish : Balance.MaxFish;
-            // 大群のイワシが残っているあいだは数に入れない（去っていくのを待たずに、ふつうの魚を出す）
+            // 去っていくイワシは数に入れない
             int count = State.Fish.Count - State.Fish.FindAll(f => f.Species == FishSpecies.Iwashi.Id).Count;
             float interval = Balance.SpawnInterval * (stage == RoundStage.Calm ? Balance.CalmSpawnSlowdown : 1f);
             if (count >= max) return;
             spawnTimer = interval * (0.6f + (float)rng.NextDouble() * 0.8f);
 
-            // マグロは最後の段階（と、ゲーム外の練習）だけ
+            // マグロは最後の段階（と、ゲーム外の練習）だけ。最後の段階は同時に 2 匹まで
             bool allowMaguro = !playing || stage == RoundStage.Finale;
             var sp = FishSpecies.PickRandom(rng, allowMaguro);
-            if (sp.Pattern == FishPattern.Maguro && State.Fish.Exists(f => f.Species == sp.Id)) sp = FishSpecies.All[0];   // マグロは同時に 1 匹まで
+            int maxMaguro = playing ? Balance.MaxMaguro : 1;
+            if (sp.Pattern == FishPattern.Maguro && MaguroCount >= maxMaguro) sp = FishSpecies.All[0];
             SpawnSchool(sp);
         }
 
-        /// <param name="across">null = 画面の外から入ってくる。-1〜1 = 画面の横のその位置から（イワシの最初の波）</param>
-        void SpawnSchool(FishSpecies sp, float? across = null)
+        void SpawnSchool(FishSpecies sp)
         {
-            bool iwashi = sp.Pattern == FishPattern.Iwashi;
-            int count = iwashi ? 5 + rng.Next(sp.SchoolSize - 4) : 1 + rng.Next(sp.SchoolSize);
+            int count = 1 + rng.Next(sp.SchoolSize);
             sbyte dir = (sbyte)(rng.Next(2) == 0 ? 1 : -1);
-            // イワシは手前寄り（画面を覆う）
-            float z = iwashi ? Mathf.Lerp(Balance.SwimZMin, Balance.SwimZMin + 7f, (float)rng.NextDouble())
-                             : Mathf.Lerp(Balance.SwimZMin, Balance.SwimZMax, (float)rng.NextDouble());
+            // 2 匹目のマグロは 1 匹目と逆向きから
+            if (sp.Pattern == FishPattern.Maguro)
+            {
+                var other = State.Fish.Find(f => f.Species == sp.Id);
+                if (other != null) dir = (sbyte)-other.Dir;
+            }
+            float z = Mathf.Lerp(Balance.SwimZMin, Balance.SwimZMax, (float)rng.NextDouble());
             float baseY = Mathf.Lerp(sp.DepthRange.x, sp.DepthRange.y, (float)rng.NextDouble());
             float speed = sp.Speed * (0.85f + (float)rng.NextDouble() * 0.3f);
             for (int i = 0; i < count; i++)
             {
-                float startX = across.HasValue
-                    ? across.Value * OceanStage.HalfWidthAt(z) - dir * i * sp.Length * 0.7f
-                    : -dir * (OceanStage.HalfWidthAt(z) + sp.Length + i * sp.Length * (iwashi ? 0.7f : 1.3f));
-                float y = iwashi ? baseY + ((float)rng.NextDouble() - 0.5f) * 1.6f : baseY + (i % 2 == 0 ? 0 : 0.8f);
-                var f = new FishData
+                float startX = -dir * (OceanStage.HalfWidthAt(z) + sp.Length + i * sp.Length * 1.3f);
+                float y = baseY + (i % 2 == 0 ? 0 : 0.8f);
+                State.Fish.Add(new FishData
                 {
                     Id = nextFishId++, Species = sp.Id, Hp = (byte)sp.Hp, Dir = dir, Speed = speed,
-                    BaseY = y, Phase = (float)rng.NextDouble() * 6f,
-                    Pos = new Vector3(startX, y, z + i * (iwashi ? 0.15f : 0.3f)),
-                };
-                State.Fish.Add(f);
+                    BaseY = y, Phase = (float)rng.NextDouble() * 6f, Pos = new Vector3(startX, y, z + i * 0.3f),
+                });
             }
             if (sp.Pattern == FishPattern.Maguro) AddEvent(GameEventType.MaguroAppear, 0, sp.Id, 0, 0, Vector3.zero);
+        }
+
+        /// <summary>
+        /// イワシの長い列を 1 本出す。画面の右下から左上へ、手前寄りをずらずら泳ぐ。
+        /// progress = null なら画面の外から入ってくる。0〜1 なら、その分だけ進んだ位置に最初から置く（大群が始まった瞬間用）
+        /// </summary>
+        void SpawnSardineStream(float? progress)
+        {
+            var sp = FishSpecies.Iwashi;
+            float z = Mathf.Lerp(Balance.StormZMin, Balance.StormZMax, (float)rng.NextDouble());
+            float hw = OceanStage.HalfWidthAt(z), hh = hw * 0.56f;
+            float speed = sp.Speed * (0.85f + (float)rng.NextDouble() * 0.3f);
+            float rise = speed * Balance.StormRise;
+            // 右下の角を出発点に、列ごとに少しずつ上下にずらす（画面全体を流れるように）
+            float offset = Mathf.Lerp(-1.1f, 1.1f, (float)rng.NextDouble()) * hh * 1.6f;
+            var start = new Vector3(hw + 2f, Origin.y - hh - 2f + offset, z);
+            var travel = new Vector3(-speed, rise, 0).normalized;
+            if (progress.HasValue) start += travel * (2f * hw + 4f) * progress.Value * 1.2f;
+            int n = Balance.StreamLengthMin + rng.Next(Balance.StreamLengthMax - Balance.StreamLengthMin + 1);
+            for (int i = 0; i < n; i++)
+            {
+                // 列の後ろほど右下に。少しばらつかせて、群れらしく
+                var p = start - travel * (i * sp.Length * 0.75f) + new Vector3(0, ((float)rng.NextDouble() - 0.5f) * 0.9f, ((float)rng.NextDouble() - 0.5f) * 0.8f);
+                State.Fish.Add(new FishData
+                {
+                    Id = nextFishId++, Species = sp.Id, Hp = (byte)sp.Hp, Dir = -1, Speed = speed * (0.95f + (float)rng.NextDouble() * 0.1f),
+                    Rise = rise, BaseY = p.y, Phase = (float)rng.NextDouble() * 6f, Pos = p,
+                });
+            }
         }
 
         void MoveFish(float dt)
@@ -189,10 +229,13 @@ namespace TsuriIto
                 var sp = FishSpecies.Get(f.Species);
                 var p = f.Pos;
                 p.x += f.Dir * f.Speed * dt;
+                f.BaseY += f.Rise * dt;
                 p.y = f.BaseY + Mathf.Sin(time * 1.3f + f.Phase) * sp.Wiggle;
                 f.Pos = p;
-                float limit = OceanStage.HalfWidthAt(p.z) + sp.Length * 1.5f + 2f;
-                if (p.x * f.Dir > limit) State.Fish.RemoveAt(i);
+                float hw = OceanStage.HalfWidthAt(p.z);
+                float limit = hw + sp.Length * 1.5f + 2f;
+                // 出発点（画面の外）にいるあいだは消さない。進む向きの先で画面の外に出たら消す
+                if (p.x * f.Dir > limit || p.y > Origin.y + hw * 0.56f + 4f) State.Fish.RemoveAt(i);
             }
         }
 

@@ -312,6 +312,7 @@ namespace TsuriIto
 
         // ---------------------------------------------------------------- 音と演出
         int lastCountdown = -1, lastTick = -1;
+        float rushTimer;
 
         /// <summary>BGM の切り替え、カウントダウンのピッ、残り 10 秒のチッ</summary>
         void UpdateMoodAndCues()
@@ -328,12 +329,21 @@ namespace TsuriIto
                     lastCountdown = c;
                     break;
                 case GamePhase.Playing:
-                    Audio.SetMood(s.TimeLeft <= 10f ? MusicMood.Tense : MusicMood.Play);
+                    // 段階ごとに曲を変える：おだやか → ふつう → イワシ（速い太鼓）→ マグロ（急かす）
+                    Audio.SetMood(s.Stage == RoundStage.Calm ? MusicMood.Calm : s.Stage == RoundStage.Storm ? MusicMood.Storm
+                                : s.Stage == RoundStage.Finale ? MusicMood.Tense : MusicMood.Play);
+                    // イワシの大群：ザザーッが何度も通り過ぎ、画面がずっと小さくゆれる
+                    if (s.Stage == RoundStage.Storm && (rushTimer -= Time.deltaTime) <= 0)
+                    {
+                        rushTimer = Random.Range(0.35f, 0.6f);
+                        Audio.Play(Audio.Rush, 0.55f, Random.Range(0.85f, 1.2f), Random.Range(0.2f, 0.9f));
+                    }
+                    Stage.CamFx.Rumble = s.Stage == RoundStage.Storm ? 0.18f : 0f;
                     int sec = Mathf.CeilToInt(s.TimeLeft);
                     if (s.TimeLeft <= 10f && sec != lastTick) Audio.Play(Audio.Tick, 0.9f, sec <= 3 ? 1.3f : 1f);
                     lastTick = sec;
                     break;
-                case GamePhase.Result: Audio.SetMood(MusicMood.None); break;
+                case GamePhase.Result: Audio.SetMood(MusicMood.None); Stage.CamFx.Rumble = 0; break;
             }
             if (s.Phase != GamePhase.Countdown) lastCountdown = -1;
         }
@@ -408,7 +418,11 @@ namespace TsuriIto
                     break;
                 }
                 case GameEventType.MaguroAppear: Audio.Play(Audio.Warning, 1f); Stage.CamFx.Shake(0.3f); break;
-                case GameEventType.SardineStorm: Audio.Play(Audio.Warning, 0.8f, 1.4f); Stage.CamFx.Shake(0.5f); break;
+                case GameEventType.SardineStorm: Audio.Play(Audio.Rush, 1f, 0.8f); Stage.CamFx.Shake(0.7f); Stage.CamFx.Punch(0.6f); break;
+                case GameEventType.StageChange:
+                    Audio.Play(Audio.Sting, 0.9f, (RoundStage)e.Species == RoundStage.Normal ? 1.12f : 1f);
+                    if ((RoundStage)e.Species == RoundStage.Finale) Audio.Play(Audio.MaguroTheme, 1f);
+                    break;
                 case GameEventType.SardineLeave: Audio.Play(Audio.Whistle, 0.6f, 1.3f); break;
                 case GameEventType.RoundStart: Audio.Play(Audio.Whistle, 0.9f); break;
                 case GameEventType.RoundEnd: Audio.Play(Audio.Gong, 1f); Stage.CamFx.Shake(0.4f); break;

@@ -167,6 +167,77 @@ namespace TsuriIto
         /// <summary>メニュー操作：コトッ</summary>
         public static AudioClip Click() => Make("click", 0.1f, t => Marimba(t, 880f, 30f) * 0.5f);
 
+        /// <summary>ラッパっぽい音（のこぎり波を少し丸めたもの + ビブラート）</summary>
+        static float Brass(float u, float freq, float len)
+        {
+            if (u < 0) return 0;
+            float env = Mathf.Clamp01(u * 40f) * (u < len ? 1f : Mathf.Exp(-(u - len) * 10f));
+            float f = freq * (1f + 0.005f * Mathf.Sin(2 * Mathf.PI * 5.5f * u) * Mathf.Clamp01(u * 2f));
+            float saw = 0;
+            for (int h = 1; h <= 7; h++) saw += Mathf.Sin(2 * Mathf.PI * f * h * u) / h;
+            return saw * env;
+        }
+
+        /// <summary>段ボール箱をたたいたような太鼓（ドン）</summary>
+        static float Drum(float u, float pitch = 1f)
+        {
+            if (u < 0) return 0;
+            return Mathf.Sin(2 * Mathf.PI * Mathf.Lerp(150f, 52f, Mathf.Clamp01(u * 9f)) * pitch * u) * Mathf.Exp(-u * 11f);
+        }
+
+        /// <summary>カットインの「ダラララ… ジャーン!」：小太鼓のロール → ラッパの和音 + シンバル。ポップに、でも全力で</summary>
+        public static AudioClip Sting()
+        {
+            int[] chord = { 60, 64, 67, 72, 76 };
+            return Make("sting", 1.5f, t =>
+            {
+                float s = 0;
+                // ロール（0〜0.28 秒、だんだん大きく）
+                if (t < 0.3f) { float ph = Mathf.Repeat(t, 0.028f); s += Noise() * Mathf.Exp(-ph * 90f) * Mathf.Lerp(0.15f, 0.6f, t / 0.3f); }
+                float u = t - 0.3f;
+                if (u >= 0)
+                {
+                    foreach (var n in chord) s += Brass(u, Note(n), 0.45f) * 0.12f;
+                    s += Drum(u, 0.9f) * 0.8f;
+                    s += Noise() * Mathf.Exp(-u * 4f) * 0.22f;   // シンバル
+                }
+                return s;
+            });
+        }
+
+        /// <summary>イワシの群れが横切る「ザザザーッ」：帯域の動く風切り音</summary>
+        public static AudioClip Rush()
+        {
+            float lp = 0, lp2 = 0;
+            return Make("rush", 1.3f, t =>
+            {
+                float sweep = Mathf.Lerp(0.05f, 0.45f, Mathf.Sin(Mathf.PI * Mathf.Clamp01(t / 1.3f)));
+                lp += (Noise() - lp) * sweep;
+                lp2 += (lp - lp2) * sweep;
+                float flutter = 0.7f + 0.3f * Mathf.Sin(2 * Mathf.PI * 18f * t);   // ひれがぱたぱた
+                return (lp - lp2) * 2.2f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(t / 1.3f)) * flutter;
+            });
+        }
+
+        /// <summary>マグロ登場のテーマ：ティンパニ + ラッパで「パパパ パーン!」（勇ましく）</summary>
+        public static AudioClip MaguroTheme()
+        {
+            int[] notes = { 67, 67, 67, 72, 76, 79 };
+            float[] at = { 0f, 0.13f, 0.26f, 0.42f, 0.62f, 0.82f };
+            float[] len = { 0.08f, 0.08f, 0.1f, 0.15f, 0.15f, 1.1f };
+            return Make("maguro_theme", 2.4f, t =>
+            {
+                float s = 0;
+                for (int i = 0; i < notes.Length; i++)
+                {
+                    s += Brass(t - at[i], Note(notes[i]), len[i]) * 0.28f;
+                    if (i == notes.Length - 1) s += Brass(t - at[i], Note(notes[i] - 12), len[i]) * 0.18f + Brass(t - at[i], Note(notes[i] - 8), len[i]) * 0.12f;
+                }
+                foreach (float d in new[] { 0f, 0.42f, 0.82f, 0.94f, 1.06f }) s += Drum(t - d, 0.8f) * 0.7f;
+                return s * Mathf.Exp(-Mathf.Max(0, t - 1.8f) * 4f);
+            });
+        }
+
         // ---------------------------------------------------------------- ループ
         /// <summary>水の中の環境音：低いゴーッ ＋ ときどき泡</summary>
         public static AudioClip Ambience()
@@ -185,6 +256,38 @@ namespace TsuriIto
                     float u = t - b;
                     if (u > 0 && u < 0.09f) s += Mathf.Sin(2 * Mathf.PI * Mathf.Lerp(500f, 1300f, u / 0.09f) * u) * Mathf.Sin(Mathf.PI * u / 0.09f) * 0.12f;
                 }
+                return s;
+            });
+        }
+
+        /// <summary>
+        /// イワシの大群の BGM：速いテンポで、太鼓とベースが走る（全力で撃ちまくる時間）。
+        /// </summary>
+        public static AudioClip MusicStorm()
+        {
+            const float bpm = 168f;
+            float beat = 60f / bpm, sixteenth = beat / 4f;
+            int bars = 4;
+            float len = bars * 4 * beat;
+            int[] roots = { 45, 45, 43, 41 };   // Am Am G F
+            int[] arp = { 0, 7, 12, 7, 3, 7, 12, 15 };
+            return Make("music_storm", len, t =>
+            {
+                float s = 0;
+                int bar = Mathf.Min(bars - 1, Mathf.FloorToInt(t / (4 * beat)));
+                int root = roots[bar];
+                float kb = Mathf.Repeat(t, beat);
+                s += Drum(kb) * 0.55f;                                                     // 4 つ打ち
+                float sn = Mathf.Repeat(t + beat, 2 * beat);
+                if (sn < 0.12f) s += Noise() * Mathf.Exp(-sn * 30f) * 0.25f;               // 2・4 拍目のスネア
+                float hh = Mathf.Repeat(t, sixteenth);
+                s += Noise() * Mathf.Exp(-hh * 120f) * 0.06f;                              // 16 分のシェイカー
+                float e8 = Mathf.Repeat(t, beat / 2f);
+                int e8i = Mathf.FloorToInt(t / (beat / 2f));
+                float bf = Note(root - 12 + (e8i % 2 == 1 ? 12 : 0));
+                s += Tri(bf * e8) * Mathf.Exp(-e8 * 6f) * 0.3f;                              // オクターブで走るベース
+                int st = Mathf.FloorToInt(t / sixteenth);
+                s += Marimba(Mathf.Repeat(t, sixteenth), Note(root + 24 + arp[st % arp.Length]), 14f) * 0.16f;   // 速い木琴のアルペジオ
                 return s;
             });
         }

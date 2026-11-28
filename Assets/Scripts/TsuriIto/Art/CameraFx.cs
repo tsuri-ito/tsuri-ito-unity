@@ -25,14 +25,18 @@ namespace TsuriIto
         /// <summary>一瞬ズームする（+ でズームイン）</summary>
         public void Punch(float amount) => punch = amount;
         /// <summary>ゆれ・ズームを止める</summary>
-        public void ResetFx() { shake = 0; punch = 0; }
+        public void ResetFx() { shake = 0; punch = 0; Rumble = 0; }
+        /// <summary>ずっと続く小さなゆれ（イワシの大群のあいだ）。0 = なし</summary>
+        public float Rumble;   // カメラは傾けない（照準の計算がカメラの向きを使うため）
 
         void LateUpdate()
         {
             float t = Time.time;
             var bob = new Vector3(Mathf.Sin(t * 0.35f) * 0.06f, Mathf.Sin(t * 0.5f) * 0.05f, 0);
-            var jitter = shake > 0 ? new Vector3(Mathf.PerlinNoise(t * 30f, 0) - 0.5f, Mathf.PerlinNoise(0, t * 30f) - 0.5f, 0) * shake * 0.5f : Vector3.zero;
+            float sh = Mathf.Max(shake, Rumble);
+            var jitter = sh > 0 ? new Vector3(Mathf.PerlinNoise(t * 30f, 0) - 0.5f, Mathf.PerlinNoise(0, t * 30f) - 0.5f, 0) * sh * 0.5f : Vector3.zero;
             transform.localPosition = basePos + bob + jitter;
+
             shake = Mathf.MoveTowards(shake, 0, Time.deltaTime * 1.8f);
             punch = Mathf.MoveTowards(punch, 0, Time.deltaTime * 8f);
             cam.fieldOfView = baseFov - punch * 6f;

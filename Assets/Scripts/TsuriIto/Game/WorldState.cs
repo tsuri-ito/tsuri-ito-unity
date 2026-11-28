@@ -5,7 +5,7 @@ using UnityEngine;
 namespace TsuriIto
 {
     public enum GamePhase : byte { Lobby, Countdown, Playing, Result }
-    public enum GameEventType : byte { Hit, Catch, MaguroAppear, RoundStart, RoundEnd, SardineStorm, SardineLeave }
+    public enum GameEventType : byte { Hit, Catch, MaguroAppear, RoundStart, RoundEnd, SardineStorm, SardineLeave, StageChange }
 
     /// <summary>ラウンドの流れ（Balance.CalmUntil など）</summary>
     public enum RoundStage : byte { Calm, Normal, Storm, Finale }
@@ -19,6 +19,8 @@ namespace TsuriIto
         public sbyte Dir;     // +1 = 右へ、-1 = 左へ
         // ホストだけが使う
         public float Speed, BaseY, Phase;
+        /// <summary>上へ進む速さ（m/s。イワシの大群が右下から左上へ流れるとき）</summary>
+        public float Rise;
     }
 
     public class NetData
@@ -64,6 +66,8 @@ namespace TsuriIto
         public GamePhase Phase = GamePhase.Lobby;
         public float TimeLeft = Balance.RoundSeconds;
         public float Countdown;
+        /// <summary>ラウンドの段階（おだやか / ふつう / イワシの大群 / マグロ）。演出に使う</summary>
+        public RoundStage Stage = RoundStage.Normal;
         public string RoomName = "";
         public readonly List<FishData> Fish = new List<FishData>();
         public readonly List<NetData> Nets = new List<NetData>();
@@ -78,6 +82,7 @@ namespace TsuriIto
             w.Write((byte)Phase);
             w.Write(TimeLeft);
             w.Write(Countdown);
+            w.Write((byte)Stage);
             w.Write(RoomName ?? "");
             w.Write((byte)Fish.Count);
             foreach (var f in Fish)
@@ -106,6 +111,7 @@ namespace TsuriIto
             Phase = (GamePhase)r.ReadByte();
             TimeLeft = r.ReadSingle();
             Countdown = r.ReadSingle();
+            Stage = (RoundStage)r.ReadByte();
             RoomName = r.ReadString();
             Fish.Clear();
             int n = r.ReadByte();
