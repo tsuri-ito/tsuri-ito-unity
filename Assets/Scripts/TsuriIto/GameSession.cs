@@ -31,6 +31,8 @@ namespace TsuriIto
         public LanClient Client { get; private set; }
         public GameHud Hud { get; private set; }
         public GameAudio Audio { get; private set; }
+        /// <summary>リザルトで捕まえた魚を山積みにする</summary>
+        public ResultPile Pile { get; private set; }
 
         public string PlayerName = "";
         /// <summary>ふたり対戦の 2P の名前</summary>
@@ -77,6 +79,9 @@ namespace TsuriIto
             View.NetSpawned += OnNetSpawned;
 
             Audio = gameObject.AddComponent<GameAudio>();
+            Pile = new GameObject("ResultPile").AddComponent<ResultPile>();
+            Pile.transform.SetParent(transform, false);
+            Pile.Cam = Stage.Cam; Pile.Audio = Audio; Pile.CamFx = Stage.CamFx;
             var fx = new GameObject("Fx").AddComponent<Fx>();
             fx.transform.SetParent(transform, false);
             fx.Cam = Stage.Cam;
@@ -284,6 +289,7 @@ namespace TsuriIto
             serverRequestSeq++;   // 前のゲームへのサーバーの返事は捨てる
             View?.Clear();
             Hud?.ResetForNewMode();
+            Pile?.Clear();
             Fx.I?.ClearAll();
             Stage?.CamFx?.ResetFx();
             lastCountdown = lastTick = -1;

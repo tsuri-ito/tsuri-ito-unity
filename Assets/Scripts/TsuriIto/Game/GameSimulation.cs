@@ -159,7 +159,7 @@ namespace TsuriIto
             spawnTimer = interval * (0.6f + (float)rng.NextDouble() * 0.8f);
 
             // マグロは最後の段階（と、ゲーム外の練習）だけ。最後の段階は同時に 2 匹まで
-            bool allowMaguro = !playing || stage == RoundStage.Finale;
+            bool allowMaguro = playing ? stage == RoundStage.Finale : State.Phase == GamePhase.Lobby;   // 結果発表中は出さない
             var sp = FishSpecies.PickRandom(rng, allowMaguro);
             int maxMaguro = playing ? Balance.MaxMaguro : 1;
             if (sp.Pattern == FishPattern.Maguro && MaguroCount >= maxMaguro) sp = FishSpecies.All[0];
@@ -283,10 +283,11 @@ namespace TsuriIto
             var p = State.GetPlayer(net.Owner);
             if (p == null) return;
             p.Misses++;
-            int pts = Mathf.Min(Balance.MissPenalty(p.Misses), p.Score);
+            int pts = Mathf.Min(Balance.MissPenalty(p.Misses), p.Score);   // 実際にひいた点（0 点より下にはしない）
             p.Score -= pts;
             p.Combo = 0;
-            AddEvent(GameEventType.Miss, net.Owner, 0, 0, -Balance.MissPenalty(p.Misses), net.Pos);
+            // FishId に何回目か、Points に実際にひいた点（内訳の合計がスコアと合うように）
+            AddEvent(GameEventType.Miss, net.Owner, 0, (ushort)Mathf.Min(p.Misses, 65535), -pts, net.Pos);
         }
 
         void OnHit(NetData net, FishData f)
